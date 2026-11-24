@@ -124,6 +124,7 @@ public partial class App : System.Windows.Application
         _tray.BalloonClicked += OnBalloonClicked;
         _tray.SetState(TickerLauncher.Ib.LinkState.Disconnected);
         _log.Info(TrayCreatedLog);
+        _log.Info(TrayIcons.EmbeddedIconLog());
 
         var settingsPath = JsonSettingsStore.DefaultPath();
         var firstRun = !File.Exists(settingsPath);

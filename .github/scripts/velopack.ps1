@@ -16,6 +16,8 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') {
     throw "Pack version must be major.minor.patch. Got '$version'."
 }
 Write-Host "Pack version $version"
+$icon = Join-Path $repoRoot "assets\app.ico"
+if (-not (Test-Path $icon)) { throw "assets\app.ico is missing" }
 
 dotnet tool install vpk --tool-path $tools --version 1.2.161
 $vpk = Join-Path $tools "vpk.exe"
@@ -65,6 +67,7 @@ $pack = @(
     "--mainExe", "TickerLauncher.exe",
     "--packTitle", "Ticker Launcher",
     "--packAuthors", "Ruslan Khakov",
+    "--icon", $icon,
     "--runtime", "win-x64",
     "--shortcuts", "StartMenuRoot",
     "--instLocation", "PerUser",
@@ -109,6 +112,7 @@ function Install-And-Smoke([string]$setupPath, [string]$destination, [string]$la
     Write-Host $text
     if ($text -notmatch "tray created") { throw "$label log has no tray" }
     if ($text -notmatch "popup shown") { throw "$label log has no popup" }
+    if ($text -notmatch "exe icon embedded=True") { throw "$label log does not confirm the embedded exe icon" }
     if ($text -match " ERROR ") { throw "$label log contains an exception" }
     return $exe.FullName
 }
@@ -143,6 +147,7 @@ Invoke-Vpk @(
     "--mainExe", "TickerLauncher.exe",
     "--packTitle", "Ticker Launcher",
     "--packAuthors", "Ruslan Khakov",
+    "--icon", $icon,
     "--runtime", "win-x64",
     "--shortcuts", "None",
     "--instLocation", "PerUser",
@@ -159,6 +164,7 @@ Invoke-Vpk @(
     "--mainExe", "TickerLauncher.exe",
     "--packTitle", "Ticker Launcher",
     "--packAuthors", "Ruslan Khakov",
+    "--icon", $icon,
     "--runtime", "win-x64",
     "--shortcuts", "None",
     "--instLocation", "PerUser",

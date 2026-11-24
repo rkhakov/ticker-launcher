@@ -27,15 +27,16 @@ public class StaStartupTests
             try
             {
                 var handles = new List<IntPtr>();
-                var icon = TrayIcons.Create(Color.FromArgb(80, 210, 140), handles);
-                Assert.True(icon.Width > 0);
-                using var source = new HwndSource(new HwndSourceParameters("TickerLauncherStaTest")
+                using var source = TrayIcons.LoadAppIcon();
+                var icon = TrayIcons.WithStatus(source, Color.FromArgb(80, 210, 140), handles);
+                Assert.True(icon.Width is 16 or 32);
+                using var hotkey = new HwndSource(new HwndSourceParameters("TickerLauncherStaTest")
                 {
                     Width = 1,
                     Height = 1,
                     WindowStyle = unchecked((int)0x80000000)
                 });
-                Assert.NotEqual(IntPtr.Zero, source.Handle);
+                Assert.NotEqual(IntPtr.Zero, hotkey.Handle);
                 GC.KeepAlive(icon);
             }
             catch (Exception ex)
@@ -96,6 +97,7 @@ public class StaStartupTests
                 settings.Show();
                 if (!settings.IsVisible)
                     throw new InvalidOperationException("settings window was not shown");
+                SaveTray(shots);
                 Capture(settings, launcher, shots, "dark");
                 ThemeManager.Apply("light");
                 settings.LoadFrom(host.Settings);
@@ -106,6 +108,10 @@ public class StaStartupTests
                     if (!file.Exists || file.Length < 8000)
                         throw new InvalidOperationException("screenshot missing or empty: " + file.FullName);
                 }
+
+                var trayShot = new FileInfo(Path.Combine(shots, "tray-icon.png"));
+                if (!trayShot.Exists || trayShot.Length < 80)
+                    throw new InvalidOperationException("tray icon screenshot missing: " + trayShot.FullName);
 
                 settings.Close();
                 launcher.Close();
@@ -125,6 +131,17 @@ public class StaStartupTests
         thread.Start();
         Assert.True(done.Wait(TimeSpan.FromSeconds(45)), "STA window construction hung");
         Assert.Null(error?.ToString());
+    }
+
+    private static void SaveTray(string directory)
+    {
+        var handles = new List<IntPtr>();
+        using var source = TrayIcons.LoadAppIcon();
+        var icon = TrayIcons.WithStatus(source, Color.FromArgb(80, 210, 140), handles);
+        using var bitmap = icon.ToBitmap();
+        bitmap.Save(Path.Combine(directory, "tray-icon.png"), System.Drawing.Imaging.ImageFormat.Png);
+        foreach (var handle in handles)
+            TrayIcons.Destroy(handle);
     }
 
     private static void Capture(SettingsWindow settings, LauncherWindow launcher, string directory, string theme)

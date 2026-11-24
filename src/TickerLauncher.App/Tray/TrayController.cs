@@ -7,6 +7,7 @@ internal sealed class TrayController : IDisposable
 {
     private readonly NotifyIcon _icon;
     private readonly List<IntPtr> _handles = [];
+    private readonly Icon _source;
     private readonly Icon _connected;
     private readonly Icon _connecting;
     private readonly Icon _disconnected;
@@ -17,9 +18,10 @@ internal sealed class TrayController : IDisposable
 
     public TrayController(Action openPopup, Action openSettings, Action reconnect, Action checkUpdates, Action exit)
     {
-        _connected = TrayIcons.Create(Color.FromArgb(80, 210, 140), _handles);
-        _connecting = TrayIcons.Create(Color.FromArgb(226, 177, 90), _handles);
-        _disconnected = TrayIcons.Create(Color.FromArgb(225, 90, 74), _handles);
+        _source = TrayIcons.LoadAppIcon();
+        _connected = TrayIcons.WithStatus(_source, Color.FromArgb(80, 210, 140), _handles);
+        _connecting = TrayIcons.WithStatus(_source, Color.FromArgb(226, 177, 90), _handles);
+        _disconnected = TrayIcons.WithStatus(_source, Color.FromArgb(225, 90, 74), _handles);
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Ввести тикер", null, (_, _) => openPopup());
@@ -99,5 +101,6 @@ internal sealed class TrayController : IDisposable
         foreach (var handle in _handles)
             TrayIcons.Destroy(handle);
         _handles.Clear();
+        _source.Dispose();
     }
 }
