@@ -180,7 +180,7 @@ public sealed class FakeTwsServer : IDisposable
             switch ((OutgoingMessages)logical)
             {
                 case OutgoingMessages.StartApi:
-                    if (RejectStartApi(client, stream, proto))
+                    if (RejectStartApi(stream, proto))
                         return;
                     break;
                 case OutgoingMessages.RequestContractData:
@@ -202,7 +202,7 @@ public sealed class FakeTwsServer : IDisposable
         }
     }
 
-    private bool RejectStartApi(TcpClient client, NetworkStream stream, byte[] proto)
+    private bool RejectStartApi(NetworkStream stream, byte[] proto)
     {
         var request = StartApiRequest.Parser.ParseFrom(proto);
         lock (_gate)
@@ -215,8 +215,9 @@ public sealed class FakeTwsServer : IDisposable
             return false;
         }
 
-        // Half-close after the 326 frame. An immediate Close() on Windows can RST
-        // and drop the error before the official client reads it.
+        // Keep the socket open long enough for the client to read the frame.
+        // Shutdown/Close immediately after the write becomes an RST on Windows
+        // and the 326 never reaches EDecoder.
         Send(stream, IncomingMessage.Error, new ErrorMessage
         {
             Id = -1,
@@ -224,30 +225,7 @@ public sealed class FakeTwsServer : IDisposable
             ErrorCode = 326,
             ErrorMsg = "Unable to connect as the client id is already in use. Retry with a unique client id."
         });
-        try
-        {
-            client.Client.Shutdown(SocketShutdown.Send);
-        }
-        catch (SocketException)
-        {
-        }
-
-        var until = Environment.TickCount64 + 2000;
-        while (Environment.TickCount64 < until)
-        {
-            try
-            {
-                if (client.Client.Poll(50_000, SelectMode.SelectRead) && client.Client.Available == 0)
-                    break;
-            }
-            catch (SocketException)
-            {
-                break;
-            }
-
-            Thread.Sleep(20);
-        }
-
+        Thread.Sleep(700);
         return true;
     }
 

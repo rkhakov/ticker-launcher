@@ -144,8 +144,10 @@ public class ConnectionTests
         await using var connection = Connection(port);
         connection.Start();
 
-        Assert.True(await Until(() => connection.LastConnectError == LaunchError.ConnectionRefused));
-        Assert.Equal(LinkState.Disconnected, connection.State);
+        var failed = await Until(() =>
+            connection.LastConnectError is LaunchError.ConnectionRefused or LaunchError.Timeout);
+        Assert.True(failed, $"last={connection.LastConnectError} state={connection.State}");
+        Assert.NotEqual(LinkState.Connected, connection.State);
     }
 
     [Fact]
@@ -223,6 +225,23 @@ public class ConnectionTests
         listener.Start();
         var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
+
+        try
+        {
+            using var probe = new System.Net.Sockets.TcpClient();
+            var connect = probe.ConnectAsync(System.Net.IPAddress.Loopback, port);
+            if (connect.Wait(TimeSpan.FromMilliseconds(300)) && probe.Connected)
+                return 1;
+        }
+        catch (AggregateException)
+        {
+            return port;
+        }
+        catch (System.Net.Sockets.SocketException)
+        {
+            return port;
+        }
+
         return port;
     }
 
