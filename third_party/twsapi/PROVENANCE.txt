@@ -1,0 +1,13 @@
+TWS API C# client, unmodified.
+API_Version=1050.02 (Stable channel, release date 2026-09-09 on the IBKR download page).
+
+Extracted from the official Windows installer:
+https://download2.interactivebrokers.com/installers/tws-api/stable/tws-api-stable-windows-x64.exe
+
+Only source/csharpclient/client (the socket library) is vendored, plus the
+distribution LICENSE, NOTICE, and API_VersionNum.txt.
+Sample applications are not included.
+
+The library is free software under the GNU General Public License v3
+(Copyright (C) 2013-2026 Interactive Brokers LLC). See LICENSE.
+Keep this repository private.

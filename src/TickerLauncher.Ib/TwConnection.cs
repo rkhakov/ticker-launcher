@@ -1,0 +1,711 @@
+using System.Collections.Concurrent;
+using IBApi;
+using TickerLauncher.Core.Contracts;
+using TickerLauncher.Core.Reconnect;
+using TickerLauncher.Core.Text;
+using TickerLauncher.Core.Ticker;
+
+namespace TickerLauncher.Ib;
+
+public enum LinkState
+{
+    Disconnected = 0,
+    Connecting,
+    Connected
+}
+
+public sealed record LaunchResult(
+    bool Ok,
+    string Symbol,
+    int Group,
+    int ConId,
+    string ContractInfo,
+    LaunchError Error,
+    string Message)
+{
+    public static LaunchResult Fail(LaunchError error, string? detail = null) =>
+        new(false, "", 0, 0, "", error, UserText.For(error, detail));
+}
+
+public sealed record SelfTestReport(
+    bool Connected,
+    bool AaplIsUsStock,
+    int AaplConId,
+    string AaplPrimary,
+    IReadOnlyList<int> DisplayGroups,
+    LaunchError Error,
+    string Detail);
+
+public sealed class TwConnectionOptions
+{
+    public string Host { get; init; } = "127.0.0.1";
+
+    public int Port { get; init; } = 7497;
+
+    public int ClientId { get; init; } = 77;
+
+    public int DefaultGroup { get; init; } = 1;
+
+    public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(8);
+
+    public TimeSpan UpdateSettle { get; init; } = TimeSpan.FromMilliseconds(250);
+
+    public Func<int, bool, TimeSpan>? Backoff { get; init; }
+}
+
+/// <summary>
+/// Talks to TWS through the official C# client (EClientSocket / EReader / EWrapper).
+/// Market-data and order calls are never issued. Display-group changes use
+/// queryDisplayGroups, subscribeToGroupEvents and updateDisplayGroup only.
+/// </summary>
+public sealed class TwConnection : IAsyncDisposable
+{
+    private readonly object _gate = new();
+    private TwConnectionOptions _options;
+    private LiveLink? _link;
+    private CancellationTokenSource? _loopCts;
+    private CancellationTokenSource? _delayCts;
+    private Task? _loop;
+    private int _generation;
+    private volatile bool _immediateRetry;
+
+    public TwConnection(TwConnectionOptions options) => _options = options;
+
+    public LinkState State { get; private set; } = LinkState.Disconnected;
+
+    public LaunchError LastConnectError { get; private set; } = LaunchError.None;
+
+    public int Generation => _generation;
+
+    public event Action<LinkState>? StateChanged;
+
+    public void UpdateOptions(TwConnectionOptions options)
+    {
+        LiveLink? drop = null;
+        lock (_gate)
+        {
+            var endpointChanged = !string.Equals(_options.Host, options.Host, StringComparison.OrdinalIgnoreCase)
+                || _options.Port != options.Port
+                || _options.ClientId != options.ClientId;
+            _options = options;
+            if (endpointChanged)
+            {
+                _immediateRetry = true;
+                drop = _link;
+            }
+        }
+
+        drop?.Disconnect();
+        if (drop != null)
+            CancelDelay();
+    }
+
+    public void ReconnectNow()
+    {
+        _immediateRetry = true;
+        _link?.Disconnect();
+        CancelDelay();
+    }
+
+    public void Start()
+    {
+        lock (_gate)
+        {
+            if (_loop != null)
+                return;
+            _loopCts = new CancellationTokenSource();
+            _loop = Task.Run(() => RunAsync(_loopCts.Token));
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        CancellationTokenSource? cts;
+        Task? loop;
+        lock (_gate)
+        {
+            cts = _loopCts;
+            loop = _loop;
+            _loopCts = null;
+            _loop = null;
+        }
+
+        if (cts == null)
+        {
+            _link?.Disconnect();
+            return;
+        }
+
+        cts.Cancel();
+        _link?.Disconnect();
+        try
+        {
+            if (loop != null)
+                await loop.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        cts.Dispose();
+        SetState(LinkState.Disconnected);
+    }
+
+    public async Task<LaunchResult> LaunchAsync(string raw, CancellationToken cancellationToken = default)
+    {
+        var options = _options;
+        if (!TickerParser.TryParse(raw, options.DefaultGroup, out var parsed, out var parseError))
+            return LaunchResult.Fail(UserText.FromTicker(parseError));
+
+        if (!await WaitUntilAsync(() => IsLive(), options.RequestTimeout, cancellationToken).ConfigureAwait(false))
+            return LaunchResult.Fail(LastConnectError == LaunchError.None ? LaunchError.NotConnected : LastConnectError);
+
+        var link = _link;
+        if (link == null)
+            return LaunchResult.Fail(LaunchError.NotConnected);
+
+        IReadOnlyList<ContractCandidate> rows;
+        try
+        {
+            rows = await link.RequestStocksAsync(parsed.Symbol, options.RequestTimeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (TryUnwrap(ex, out var failure))
+        {
+            return LaunchResult.Fail(failure.Error, failure.Detail);
+        }
+
+        var selection = StockContractSelector.Select(parsed.Symbol, rows);
+        if (!selection.Ok || selection.Contract == null)
+        {
+            var error = selection.Error == SelectionError.NotAStock ? LaunchError.NotAStock : LaunchError.NotFound;
+            return LaunchResult.Fail(error);
+        }
+
+        var contractInfo = DisplayGroupFormat.ForSmart(selection.Contract.ConId);
+        try
+        {
+            await link.ShowInGroupAsync(parsed.DisplayGroup, contractInfo, options.RequestTimeout, options.UpdateSettle, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (TryUnwrap(ex, out var failure))
+        {
+            return LaunchResult.Fail(failure.Error, failure.Detail);
+        }
+
+        return new LaunchResult(true, selection.Contract.Symbol, parsed.DisplayGroup, selection.Contract.ConId, contractInfo, LaunchError.None,
+            $"{selection.Contract.Symbol} → группа {parsed.DisplayGroup}");
+    }
+
+    /// <summary>
+    /// Connects if needed, resolves AAPL as a stock and lists display groups.
+    /// Does not subscribe, does not call updateDisplayGroup, does not place orders.
+    /// </summary>
+    public async Task<SelfTestReport> SelfTestAsync(CancellationToken cancellationToken = default)
+    {
+        var options = _options;
+        if (!await WaitUntilAsync(() => IsLive(), options.ConnectTimeout + options.RequestTimeout, cancellationToken).ConfigureAwait(false))
+        {
+            var error = LastConnectError == LaunchError.None ? LaunchError.NotConnected : LastConnectError;
+            return new SelfTestReport(false, false, 0, "", [], error, UserText.For(error));
+        }
+
+        var link = _link;
+        if (link == null)
+            return new SelfTestReport(false, false, 0, "", [], LaunchError.NotConnected, UserText.For(LaunchError.NotConnected));
+
+        try
+        {
+            var rows = await link.RequestStocksAsync("AAPL", options.RequestTimeout, cancellationToken).ConfigureAwait(false);
+            var selection = StockContractSelector.Select("AAPL", rows);
+            var groups = await link.QueryGroupsAsync(options.RequestTimeout, cancellationToken).ConfigureAwait(false);
+            if (!selection.Ok || selection.Contract == null)
+            {
+                var error = selection.Error == SelectionError.NotAStock ? LaunchError.NotAStock : LaunchError.NotFound;
+                return new SelfTestReport(true, false, 0, "", groups, error, UserText.For(error));
+            }
+
+            return new SelfTestReport(
+                true,
+                true,
+                selection.Contract.ConId,
+                selection.Contract.PrimaryExchange,
+                groups,
+                LaunchError.None,
+                "");
+        }
+        catch (Exception ex) when (TryUnwrap(ex, out var failure))
+        {
+            return new SelfTestReport(IsLive(), false, 0, "", [], failure.Error, UserText.For(failure.Error, failure.Detail));
+        }
+    }
+
+    private static bool TryUnwrap(Exception exception, out LaunchFailedException failure)
+    {
+        if (exception is LaunchFailedException direct)
+        {
+            failure = direct;
+            return true;
+        }
+
+        if (exception is AggregateException aggregate && aggregate.InnerException is LaunchFailedException inner)
+        {
+            failure = inner;
+            return true;
+        }
+
+        failure = null!;
+        return false;
+    }
+
+    public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+
+    private bool IsLive()
+    {
+        var link = _link;
+        return link != null && link.Socket.IsConnected() && State == LinkState.Connected;
+    }
+
+    private async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var attempt = 0;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            SetState(LinkState.Connecting);
+            var outcome = await ConnectOnceAsync(cancellationToken).ConfigureAwait(false);
+            if (outcome == LaunchError.None)
+            {
+                attempt = 0;
+                LastConnectError = LaunchError.None;
+                Interlocked.Increment(ref _generation);
+                SetState(LinkState.Connected);
+                var link = _link;
+                if (link != null)
+                {
+                    try
+                    {
+                        await link.Closed.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                LastConnectError = outcome;
+                SetState(LinkState.Disconnected);
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+                break;
+
+            SetState(LinkState.Disconnected);
+            var backoff = _options.Backoff ?? ReconnectBackoff.Delay;
+            var delay = _immediateRetry ? TimeSpan.Zero : backoff(attempt, outcome == LaunchError.ClientIdInUse);
+            _immediateRetry = false;
+            attempt++;
+            var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _delayCts = delayCts;
+            try
+            {
+                await Task.Delay(delay, delayCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _immediateRetry = true;
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            finally
+            {
+                if (ReferenceEquals(_delayCts, delayCts))
+                    _delayCts = null;
+                delayCts.Dispose();
+            }
+        }
+    }
+
+    private async Task<LaunchError> ConnectOnceAsync(CancellationToken cancellationToken)
+    {
+        var options = _options;
+        var link = new LiveLink();
+        var connectTask = Task.Run(() =>
+        {
+            try
+            {
+                link.Socket.eConnect(options.Host, options.Port, options.ClientId);
+            }
+            catch (Exception ex)
+            {
+                link.NoteLocalFailure(ex.Message);
+            }
+        }, CancellationToken.None);
+
+        var finished = await Task.WhenAny(connectTask, Task.Delay(options.ConnectTimeout, cancellationToken)).ConfigureAwait(false);
+        if (finished != connectTask)
+        {
+            link.Disconnect();
+            try
+            {
+                await connectTask.ConfigureAwait(false);
+            }
+            catch
+            {
+                // The socket close unblocks eConnect.
+            }
+
+            return cancellationToken.IsCancellationRequested ? LaunchError.NotConnected : LaunchError.Timeout;
+        }
+
+        await connectTask.ConfigureAwait(false);
+        if (!link.Socket.IsConnected())
+        {
+            link.Disconnect();
+            return link.SawClientIdInUse ? LaunchError.ClientIdInUse : LaunchError.ConnectionRefused;
+        }
+
+        // Official sample: create the reader only after the version handshake.
+        // https://interactivebrokers.github.io/tws-api/connection.html
+        var reader = new EReader(link.Socket, link.Signal);
+        reader.Start();
+        var pump = new Thread(() =>
+        {
+            while (link.Socket.IsConnected())
+            {
+                link.Signal.waitForSignal();
+                reader.processMsgs();
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "TickerLauncher.TwsPump"
+        };
+        pump.Start();
+
+        var ready = await Task.WhenAny(
+            link.NextValidId.Task,
+            link.Fatal.Task,
+            link.Closed.Task,
+            Task.Delay(options.ConnectTimeout, cancellationToken)).ConfigureAwait(false);
+
+        if (ready == link.Fatal.Task && link.Fatal.Task.Result.Code == 326)
+        {
+            link.Disconnect();
+            return LaunchError.ClientIdInUse;
+        }
+
+        if (ready != link.NextValidId.Task || !link.NextValidId.Task.IsCompletedSuccessfully)
+        {
+            link.Disconnect();
+            if (cancellationToken.IsCancellationRequested)
+                return LaunchError.NotConnected;
+            return link.SawClientIdInUse ? LaunchError.ClientIdInUse : LaunchError.Timeout;
+        }
+
+        lock (_gate)
+            _link = link;
+        return LaunchError.None;
+    }
+
+    private void CancelDelay()
+    {
+        try
+        {
+            _delayCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void SetState(LinkState state)
+    {
+        if (State == state)
+            return;
+        State = state;
+        StateChanged?.Invoke(state);
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<bool> ready, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var started = Environment.TickCount64;
+        while (!ready())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Environment.TickCount64 - started > timeout.TotalMilliseconds)
+                return false;
+            await Task.Delay(20, cancellationToken).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    private sealed class LaunchFailedException : Exception
+    {
+        public LaunchFailedException(LaunchError error, string? detail = null) : base(detail ?? error.ToString())
+        {
+            Error = error;
+            Detail = detail;
+        }
+
+        public LaunchError Error { get; }
+
+        public string? Detail { get; }
+    }
+
+    private sealed class LiveLink : DefaultEWrapper
+    {
+        private readonly object _send = new();
+        private readonly ConcurrentDictionary<int, ContractWait> _contracts = new();
+        private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> _groupLists = new();
+        private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> _groupUpdates = new();
+        private readonly ConcurrentDictionary<int, TaskCompletionSource<(int Code, string Message)>> _requestErrors = new();
+        private int _nextId = 1000;
+        private int? _subscribedGroup;
+
+        public LiveLink()
+        {
+            Signal = new EReaderMonitorSignal();
+            Socket = new EClientSocket(this, Signal);
+            NextValidId = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Fatal = new TaskCompletionSource<(int Code, string Message)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public EReaderSignal Signal { get; }
+
+        public EClientSocket Socket { get; }
+
+        public TaskCompletionSource<int> NextValidId { get; }
+
+        public TaskCompletionSource<bool> Closed { get; }
+
+        public TaskCompletionSource<(int Code, string Message)> Fatal { get; }
+
+        public bool SawClientIdInUse { get; private set; }
+
+        public void NoteLocalFailure(string message) => Fatal.TrySetResult((502, message));
+
+        public void Disconnect()
+        {
+            try
+            {
+                if (Socket.IsConnected())
+                    Socket.eDisconnect();
+            }
+            catch
+            {
+                // Already closed.
+            }
+
+            Closed.TrySetResult(true);
+            FailPending();
+        }
+
+        public async Task<IReadOnlyList<ContractCandidate>> RequestStocksAsync(string symbol, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            var id = NextRequestId();
+            var wait = new ContractWait();
+            _contracts[id] = wait;
+            var errors = ArmError(id);
+            var contract = new Contract
+            {
+                Symbol = symbol,
+                SecType = "STK",
+                Exchange = "SMART",
+                Currency = "USD"
+            };
+
+            lock (_send)
+                Socket.reqContractDetails(id, contract);
+
+            var completed = await Task.WhenAny(wait.Done.Task, errors.Task, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false);
+            _contracts.TryRemove(id, out _);
+            _requestErrors.TryRemove(id, out _);
+            if (completed == errors.Task)
+            {
+                var error = errors.Task.Result;
+                if (error.Code == 200)
+                    return wait.Items;
+                throw new LaunchFailedException(LaunchError.Api, error.Message);
+            }
+
+            if (completed != wait.Done.Task)
+                throw new LaunchFailedException(LaunchError.Timeout);
+
+            return wait.Done.Task.Result;
+        }
+
+        public async Task<IReadOnlyList<int>> QueryGroupsAsync(TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            var id = NextRequestId();
+            var wait = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _groupLists[id] = wait;
+            var errors = ArmError(id);
+            lock (_send)
+                Socket.queryDisplayGroups(id);
+
+            var completed = await Task.WhenAny(wait.Task, errors.Task, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false);
+            _groupLists.TryRemove(id, out _);
+            _requestErrors.TryRemove(id, out _);
+            if (completed == errors.Task)
+                throw new LaunchFailedException(LaunchError.Api, errors.Task.Result.Message);
+            if (completed != wait.Task)
+                throw new LaunchFailedException(LaunchError.Timeout);
+
+            return ParseGroups(wait.Task.Result);
+        }
+
+        public async Task ShowInGroupAsync(int group, string contractInfo, TimeSpan timeout, TimeSpan settle, CancellationToken cancellationToken)
+        {
+            if (_subscribedGroup != group)
+            {
+                if (_subscribedGroup != null)
+                {
+                    var cancelId = NextRequestId();
+                    lock (_send)
+                        Socket.unsubscribeFromGroupEvents(cancelId);
+                }
+
+                var subscribeId = NextRequestId();
+                var updated = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _groupUpdates[subscribeId] = updated;
+                var errors = ArmError(subscribeId);
+                lock (_send)
+                    Socket.subscribeToGroupEvents(subscribeId, group);
+
+                var completed = await Task.WhenAny(updated.Task, errors.Task, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false);
+                _groupUpdates.TryRemove(subscribeId, out _);
+                _requestErrors.TryRemove(subscribeId, out _);
+                if (completed == errors.Task)
+                    throw new LaunchFailedException(LaunchError.Api, errors.Task.Result.Message);
+                if (completed != updated.Task)
+                    throw new LaunchFailedException(LaunchError.Timeout);
+                _subscribedGroup = group;
+            }
+
+            var updateId = NextRequestId();
+            var updateError = ArmError(updateId);
+            lock (_send)
+                Socket.updateDisplayGroup(updateId, contractInfo);
+
+            // updateDisplayGroup has no success callback unless TWS reports an error.
+            var settled = await Task.WhenAny(updateError.Task, Task.Delay(settle, cancellationToken)).ConfigureAwait(false);
+            _requestErrors.TryRemove(updateId, out _);
+            if (settled == updateError.Task)
+                throw new LaunchFailedException(LaunchError.Api, updateError.Task.Result.Message);
+        }
+
+        public override void nextValidId(int orderId) => NextValidId.TrySetResult(orderId);
+
+        public override void connectionClosed()
+        {
+            Closed.TrySetResult(true);
+            FailPending();
+        }
+
+        public override void error(Exception e) => Fatal.TrySetResult((502, e.Message));
+
+        public override void error(int id, long errorTime, int errorCode, string errorMsg, string advancedOrderRejectJson)
+        {
+            if (IsInformational(errorCode))
+                return;
+
+            if (errorCode == 326)
+            {
+                SawClientIdInUse = true;
+                Fatal.TrySetResult((326, errorMsg));
+            }
+
+            if (_requestErrors.TryGetValue(id, out var pending))
+                pending.TrySetResult((errorCode, errorMsg ?? ""));
+
+            if (errorCode == 200 && _contracts.TryGetValue(id, out var contracts))
+                contracts.Done.TrySetResult(contracts.Items);
+        }
+
+        public override void contractDetails(int reqId, ContractDetails contractDetails)
+        {
+            if (!_contracts.TryGetValue(reqId, out var wait) || contractDetails?.Contract == null)
+                return;
+
+            var contract = contractDetails.Contract;
+            wait.Items.Add(new ContractCandidate(
+                contract.ConId,
+                contract.Symbol ?? "",
+                contract.SecType ?? "",
+                contract.Currency ?? "",
+                contract.Exchange ?? "",
+                contract.PrimaryExch ?? "",
+                contract.LocalSymbol ?? "",
+                contractDetails.LongName ?? ""));
+        }
+
+        public override void contractDetailsEnd(int reqId)
+        {
+            if (_contracts.TryGetValue(reqId, out var wait))
+                wait.Done.TrySetResult(wait.Items);
+        }
+
+        public override void displayGroupList(int reqId, string groups)
+        {
+            if (_groupLists.TryGetValue(reqId, out var wait))
+                wait.TrySetResult(groups ?? "");
+        }
+
+        public override void displayGroupUpdated(int reqId, string contractInfo)
+        {
+            if (_groupUpdates.TryGetValue(reqId, out var wait))
+                wait.TrySetResult(contractInfo ?? "");
+        }
+
+        private int NextRequestId() => Interlocked.Increment(ref _nextId);
+
+        private TaskCompletionSource<(int Code, string Message)> ArmError(int id)
+        {
+            var source = new TaskCompletionSource<(int Code, string Message)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _requestErrors[id] = source;
+            return source;
+        }
+
+        private void FailPending()
+        {
+            foreach (var wait in _contracts.Values)
+                wait.Done.TrySetException(new LaunchFailedException(LaunchError.NotConnected));
+            foreach (var wait in _groupLists.Values)
+                wait.TrySetException(new LaunchFailedException(LaunchError.NotConnected));
+            foreach (var wait in _groupUpdates.Values)
+                wait.TrySetException(new LaunchFailedException(LaunchError.NotConnected));
+        }
+
+        private static IReadOnlyList<int> ParseGroups(string groups)
+        {
+            if (string.IsNullOrWhiteSpace(groups))
+                return [];
+
+            var parsed = new List<int>();
+            foreach (var piece in groups.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (int.TryParse(piece, out var group) && group is >= 1 and <= 7 && !parsed.Contains(group))
+                    parsed.Add(group);
+            }
+
+            return parsed;
+        }
+
+        private static bool IsInformational(int code) => code is 1100 or 1101 or 1102 or 2103 or 2104 or 2105 or 2106 or 2107 or 2108 or 2119 or 2150 or 2158 or 2176;
+
+        private sealed class ContractWait
+        {
+            public List<ContractCandidate> Items { get; } = [];
+
+            public TaskCompletionSource<IReadOnlyList<ContractCandidate>> Done { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+}

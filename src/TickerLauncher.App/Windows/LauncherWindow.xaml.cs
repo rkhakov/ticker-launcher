@@ -1,0 +1,235 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using TickerLauncher.App.Native;
+using TickerLauncher.Core.History;
+using TickerLauncher.Core.Ticker;
+using TickerLauncher.Ib;
+
+namespace TickerLauncher.App.Windows;
+
+public partial class LauncherWindow : Window
+{
+    private readonly AppHost _host;
+    private SuggestionSession _session;
+    private IntPtr _previous;
+    private bool _suppress;
+    private bool _busy;
+    private DateTime _openedUtc;
+    private bool _acceptDeactivate;
+
+    public LauncherWindow(AppHost host)
+    {
+        _host = host;
+        _session = new SuggestionSession(host.History, host.Settings.DisplayGroup);
+        InitializeComponent();
+        RenderTransform = new TranslateTransform(0, 12);
+        _host.Connection.StateChanged += _ => Dispatcher.BeginInvoke(UpdateStatus);
+    }
+
+    public void Open(IntPtr previousForeground)
+    {
+        _previous = previousForeground;
+        _openedUtc = DateTime.UtcNow;
+        _acceptDeactivate = false;
+        _session = new SuggestionSession(_host.History, _host.Settings.DisplayGroup);
+        _suppress = true;
+        Input.Text = "";
+        _suppress = false;
+        ErrorLine.Text = "";
+        _session.SetText("");
+        RefreshSuggestions();
+        UpdateStatus();
+        Opacity = 0;
+        Show();
+        UpdateLayout();
+        PositionOnActiveMonitor();
+        Activate();
+        Input.Focus();
+        Keyboard.Focus(Input);
+
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        };
+        var slide = new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(140))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        };
+        BeginAnimation(OpacityProperty, fade);
+        ((TranslateTransform)RenderTransform).BeginAnimation(TranslateTransform.YProperty, slide);
+        Dispatcher.BeginInvoke(() => _acceptDeactivate = true);
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        NativeWin.HideFromAltTab(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+    }
+
+    private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            ClosePopup();
+            return;
+        }
+
+        if (e.Key == Key.Down)
+        {
+            _session.Move(1);
+            RefreshSuggestions();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Up)
+        {
+            _session.Move(-1);
+            RefreshSuggestions();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Tab)
+        {
+            _suppress = true;
+            Input.Text = _session.Complete();
+            Input.CaretIndex = Input.Text.Length;
+            _suppress = false;
+            RefreshSuggestions();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            _ = SubmitAsync();
+        }
+    }
+
+    private void OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        Placeholder.Visibility = string.IsNullOrEmpty(Input.Text) ? Visibility.Visible : Visibility.Collapsed;
+        if (_suppress)
+            return;
+        _session.SetText(Input.Text);
+        ErrorLine.Text = "";
+        RefreshSuggestions();
+    }
+
+    private void OnSuggestionClick(object sender, MouseButtonEventArgs e)
+    {
+        var element = e.OriginalSource as FrameworkElement;
+        while (element != null && element.DataContext is not SuggestionRow)
+            element = VisualTreeHelper.GetParent(element) as FrameworkElement;
+
+        if (element?.DataContext is not SuggestionRow row)
+            return;
+
+        _suppress = true;
+        Input.Text = row.Text;
+        _suppress = false;
+        _session.SetText(row.Text);
+        _ = SubmitAsync();
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy)
+            return;
+
+        _busy = true;
+        var text = _session.TextForEnter();
+        ErrorLine.Text = "";
+        StatusLine.Text = "Проверяю тикер…";
+        try
+        {
+            var result = await _host.LaunchAsync(text);
+            if (result.Ok)
+            {
+                ClosePopup();
+                return;
+            }
+
+            ErrorLine.Text = result.Message;
+            UpdateStatus();
+            Input.Focus();
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("launch failed: " + ex.Message);
+            ErrorLine.Text = "Не удалось связаться с TWS";
+            UpdateStatus();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OnDeactivated(object sender, EventArgs e)
+    {
+        if (!_acceptDeactivate || !IsVisible)
+            return;
+        if (DateTime.UtcNow - _openedUtc < TimeSpan.FromMilliseconds(200))
+            return;
+        ClosePopup();
+    }
+
+    private void ClosePopup()
+    {
+        Hide();
+        NativeWin.RestoreForeground(_previous);
+    }
+
+    private void RefreshSuggestions()
+    {
+        var rows = new List<SuggestionRow>();
+        for (var index = 0; index < _session.Items.Count; index++)
+        {
+            var symbol = _session.Items[index];
+            var specified = GroupSpecified(Input.Text);
+            var group = _host.Settings.DisplayGroup;
+            if (specified && TickerParser.TryParse(Input.Text, group, out var parsed, out _))
+                group = parsed.DisplayGroup;
+            var shown = TickerParser.WithGroupPrefix(group, specified, symbol);
+            rows.Add(new SuggestionRow(shown, index == _session.SelectedIndex));
+        }
+
+        Suggestions.ItemsSource = rows;
+        Placeholder.Visibility = string.IsNullOrEmpty(Input.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static bool GroupSpecified(string text) =>
+        TickerParser.TryParse(text, 1, out var parsed, out _) && parsed.GroupSpecified;
+
+    private void UpdateStatus()
+    {
+        StatusLine.Text = _host.Connection.State switch
+        {
+            TickerLauncher.Ib.LinkState.Connected => "TWS подключена",
+            TickerLauncher.Ib.LinkState.Connecting => "Подключение к TWS…",
+            _ => "Нет соединения с TWS"
+        };
+    }
+
+    private void PositionOnActiveMonitor()
+    {
+        var screen = _previous == IntPtr.Zero
+            ? System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position)
+            : System.Windows.Forms.Screen.FromHandle(_previous);
+        var bounds = screen.WorkingArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var scaleX = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
+        var scaleY = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+        Left = bounds.Left / scaleX + (bounds.Width / scaleX - ActualWidth) / 2;
+        Top = bounds.Top / scaleY + bounds.Height / scaleY * 0.22;
+    }
+
+    private sealed record SuggestionRow(string Text, bool Selected);
+}

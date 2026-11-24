@@ -1,0 +1,257 @@
+using TickerLauncher.Core.Contracts;
+using TickerLauncher.Core.History;
+using TickerLauncher.Core.Hotkey;
+using TickerLauncher.Core.Logging;
+using TickerLauncher.Core.Reconnect;
+using TickerLauncher.Core.Settings;
+using TickerLauncher.Core.Ticker;
+using Xunit;
+
+namespace TickerLauncher.Core.Tests;
+
+public class CoreLogicTests
+{
+    [Theory]
+    [InlineData("aapl", "AAPL", 1, false)]
+    [InlineData("  Msft ", "MSFT", 1, false)]
+    [InlineData("2 AAPL", "AAPL", 2, true)]
+    [InlineData("2:msft", "MSFT", 2, true)]
+    [InlineData("7\tIBM", "IBM", 7, true)]
+    [InlineData("brk.b", "BRK B", 1, false)]
+    [InlineData("3 BRK.B", "BRK B", 3, true)]
+    public void Parses_tickers_and_group_prefix(string raw, string symbol, int group, bool specified)
+    {
+        Assert.True(TickerParser.TryParse(raw, 1, out var parsed, out var error));
+        Assert.Equal(TickerError.None, error);
+        Assert.Equal(symbol, parsed.Symbol);
+        Assert.Equal(group, parsed.DisplayGroup);
+        Assert.Equal(specified, parsed.GroupSpecified);
+    }
+
+    [Theory]
+    [InlineData("", TickerError.Empty)]
+    [InlineData("   ", TickerError.Empty)]
+    [InlineData("8 AAPL", TickerError.InvalidGroup)]
+    [InlineData("0 MSFT", TickerError.InvalidGroup)]
+    [InlineData("AAPL!", TickerError.Invalid)]
+    [InlineData("TOOLONG", TickerError.Invalid)]
+    public void Rejects_bad_input(string raw, TickerError expected)
+    {
+        Assert.False(TickerParser.TryParse(raw, 1, out _, out var error));
+        Assert.Equal(expected, error);
+    }
+
+    [Fact]
+    public void Filters_out_options_warrants_and_non_usd()
+    {
+        var rows = new List<ContractCandidate>
+        {
+            new(1, "MSFT", "OPT", "USD", "SMART", "", "", "call"),
+            new(2, "MSFT", "WAR", "USD", "SMART", "", "", "warrant"),
+            new(3, "MSFT", "FUT", "USD", "SMART", "", "", "future"),
+            new(4, "MSFT", "STK", "EUR", "SMART", "NYSE", "MSFT", "euro listing")
+        };
+
+        var result = StockContractSelector.Select("MSFT", rows);
+
+        Assert.False(result.Ok);
+        Assert.Equal(SelectionError.NotAStock, result.Error);
+    }
+
+    [Fact]
+    public void Empty_results_are_not_found()
+    {
+        var result = StockContractSelector.Select("AAPL", []);
+        Assert.Equal(SelectionError.NotFound, result.Error);
+    }
+
+    [Fact]
+    public void Picks_preferred_us_primary_then_lowest_conid()
+    {
+        var rows = new List<ContractCandidate>
+        {
+            new(500, "IBM", "STK", "USD", "SMART", "ARCA", "IBM", "arca"),
+            new(90, "IBM", "STK", "USD", "SMART", "NYSE", "IBM", "nyse high"),
+            new(10, "IBM", "STK", "USD", "SMART", "NYSE", "IBM", "nyse low"),
+            new(1, "IBM", "OPT", "USD", "SMART", "", "IBM", "option"),
+            new(2, "AAPL", "STK", "USD", "SMART", "NASDAQ", "AAPL", "other symbol")
+        };
+
+        var result = StockContractSelector.Select("ibm", rows);
+
+        Assert.True(result.Ok);
+        Assert.Equal(10, result.Contract!.ConId);
+        Assert.Equal("NYSE", result.Contract.PrimaryExchange);
+    }
+
+    [Fact]
+    public void Nasdaq_beats_nyse_when_both_are_stocks()
+    {
+        var rows = new List<ContractCandidate>
+        {
+            new(9, "MSFT", "STK", "USD", "SMART", "NYSE", "MSFT", "nyse"),
+            new(8, "MSFT", "STK", "USD", "SMART", "NASDAQ", "MSFT", "nasdaq")
+        };
+
+        var result = StockContractSelector.Select("MSFT", rows);
+        Assert.Equal(8, result.Contract!.ConId);
+    }
+
+    [Fact]
+    public void Display_group_string_matches_the_documented_shape()
+    {
+        Assert.Equal("8314@SMART", DisplayGroupFormat.ForSmart(8314));
+        Assert.Equal("265598@SMART", DisplayGroupFormat.ForSmart(265598));
+    }
+
+    [Fact]
+    public void Settings_round_trip_and_invalid_json_falls_back()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "tl-settings-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "settings.json");
+        var store = new JsonSettingsStore(path);
+        store.Save(new AppSettings
+        {
+            DisplayGroup = 4,
+            Hotkey = "ctrl+alt+s",
+            Host = "127.0.0.1",
+            Port = 7496,
+            ClientId = 77,
+            Autostart = true,
+            HistorySize = 12,
+            Theme = "light"
+        });
+
+        var loaded = store.Load();
+        Assert.Equal(4, loaded.DisplayGroup);
+        Assert.Equal("Ctrl+Alt+S", loaded.Hotkey);
+        Assert.Equal(7496, loaded.Port);
+        Assert.Equal(77, loaded.ClientId);
+        Assert.True(loaded.Autostart);
+        Assert.Equal(12, loaded.HistorySize);
+        Assert.Equal("light", loaded.Theme);
+
+        File.WriteAllText(path, "{ this is not json");
+        var fallback = store.Load();
+        Assert.Equal(1, fallback.DisplayGroup);
+        Assert.Equal(7497, fallback.Port);
+        Assert.Equal("Ctrl+Space", fallback.Hotkey);
+    }
+
+    [Fact]
+    public void Normalize_repairs_out_of_range_values()
+    {
+        var normalized = SettingsValidator.Normalize(new AppSettings
+        {
+            DisplayGroup = 99,
+            Port = 0,
+            ClientId = -5,
+            HistorySize = 0,
+            Hotkey = "A",
+            Theme = "blue",
+            Host = " "
+        });
+
+        Assert.Equal(1, normalized.DisplayGroup);
+        Assert.Equal(7497, normalized.Port);
+        Assert.Equal(77, normalized.ClientId);
+        Assert.Equal(30, normalized.HistorySize);
+        Assert.Equal("Ctrl+Space", normalized.Hotkey);
+        Assert.Equal("dark", normalized.Theme);
+        Assert.Equal("127.0.0.1", normalized.Host);
+    }
+
+    [Fact]
+    public void History_is_recent_first_and_autocomplete_matches()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "tl-hist-" + Guid.NewGuid().ToString("N") + ".json");
+        var history = new TickerHistory(3, path);
+        history.Remember("ibm");
+        history.Remember("AAPL");
+        history.Remember("MSFT");
+        history.Remember("aapl");
+        history.Remember("NVDA");
+
+        Assert.Equal(["NVDA", "AAPL", "MSFT"], history.Items);
+        Assert.Equal(["AAPL"], history.Suggest("aa", 5));
+        Assert.Equal(["NVDA", "AAPL", "MSFT"], history.Suggest("", 5));
+
+        var reloaded = new TickerHistory(3, path);
+        Assert.Equal(["NVDA", "AAPL", "MSFT"], reloaded.Items);
+
+        reloaded.Remember("brk.b");
+        Assert.Equal("BRK B", reloaded.Items[0]);
+        Assert.Equal(["BRK B"], reloaded.Suggest("brk.b", 5));
+    }
+
+    [Fact]
+    public void Suggestions_are_keyboard_navigable()
+    {
+        var history = new TickerHistory(10);
+        history.Remember("IBM");
+        history.Remember("AAPL");
+        history.Remember("AMD");
+        var session = new SuggestionSession(history, 1);
+
+        session.SetText("a");
+        Assert.Equal(["AMD", "AAPL"], session.Items);
+        Assert.Equal(-1, session.SelectedIndex);
+        Assert.Equal("a", session.TextForEnter());
+
+        session.Move(1);
+        Assert.Equal("AMD", session.TextForEnter());
+        session.Move(1);
+        Assert.Equal(1, session.SelectedIndex);
+        Assert.Equal("AAPL", session.TextForEnter());
+
+        var completed = session.Complete();
+        Assert.Equal("AAPL", completed);
+
+        session.SetText("2 a");
+        session.Move(1);
+        Assert.Equal("2 AMD", session.TextForEnter());
+        Assert.StartsWith("2 ", session.Complete());
+    }
+
+    [Fact]
+    public void Hotkey_requires_a_modifier_and_formats_stably()
+    {
+        Assert.True(HotkeyParser.TryParse("ctrl+space", out var chord, out _));
+        Assert.True(chord.Control);
+        Assert.Equal("Space", chord.Key);
+        Assert.Equal("Ctrl+Space", HotkeyParser.Format(chord));
+
+        Assert.True(HotkeyParser.TryParse("alt+shift+F5", out var second, out _));
+        Assert.Equal("Alt+Shift+F5", HotkeyParser.Format(second));
+
+        Assert.False(HotkeyParser.TryParse("Space", out _, out var error));
+        Assert.Equal("modifier", error);
+        Assert.False(HotkeyParser.TryParse("Ctrl+Nope", out _, out _));
+    }
+
+    [Fact]
+    public void Backoff_grows_and_client_id_waits_longer()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(1), ReconnectBackoff.Delay(0, false));
+        Assert.Equal(TimeSpan.FromSeconds(2), ReconnectBackoff.Delay(1, false));
+        Assert.Equal(TimeSpan.FromSeconds(4), ReconnectBackoff.Delay(2, false));
+        Assert.Equal(TimeSpan.FromSeconds(16), ReconnectBackoff.Delay(4, false));
+        Assert.Equal(TimeSpan.FromSeconds(30), ReconnectBackoff.Delay(5, false));
+        Assert.Equal(TimeSpan.FromSeconds(15), ReconnectBackoff.Delay(0, true));
+    }
+
+    [Fact]
+    public void Log_rolls_when_the_file_grows()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "tl-log-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "app.log");
+        using (var log = new RollingFileLog(path, maxBytes: 400, maxFiles: 2))
+        {
+            for (var i = 0; i < 40; i++)
+                log.Info(new string('x', 80));
+        }
+
+        Assert.True(File.Exists(path));
+        Assert.True(File.Exists(path + ".1"));
+    }
+}

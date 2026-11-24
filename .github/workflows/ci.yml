@@ -3,7 +3,11 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -17,3 +21,29 @@ jobs:
 
       - name: Test
         run: dotnet test TickerLauncher.sln --configuration Release --logger "console;verbosity=minimal"
+
+      - name: Publish self-contained exe
+        run: >
+          dotnet publish src/TickerLauncher.App/TickerLauncher.App.csproj
+          --configuration Release
+          --runtime win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          --output ${{ github.workspace }}/publish
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: TickerLauncher-win-x64
+          path: publish/TickerLauncher.exe
+          if-no-files-found: error
+
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: publish/TickerLauncher.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

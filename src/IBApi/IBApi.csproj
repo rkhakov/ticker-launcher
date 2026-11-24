@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>IBApi</RootNamespace>
+    <AssemblyName>CSharpAPI</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <LangVersion>12</LangVersion>
+    <!-- Official sources target older frameworks too; warnings stay visible but do not fail the build. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\third_party\twsapi\client\**\*.cs" />
+    <PackageReference Include="Google.Protobuf" Version="3.29.5" />
+  </ItemGroup>
+</Project>
