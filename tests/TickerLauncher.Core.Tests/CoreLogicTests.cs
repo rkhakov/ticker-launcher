@@ -1,4 +1,6 @@
 using TickerLauncher.Core.Contracts;
+using TickerLauncher.Core.Theme;
+using TickerLauncher.Core.Updates;
 using TickerLauncher.Core.History;
 using TickerLauncher.Core.Hotkey;
 using TickerLauncher.Core.Logging;
@@ -264,5 +266,36 @@ public class CoreLogicTests
 
         Assert.True(File.Exists(path));
         Assert.True(File.Exists(path + ".1"));
+    }
+
+    [Fact]
+    public void Button_states_meet_wcag_aa_contrast()
+    {
+        foreach (var light in new[] { false, true })
+        {
+            foreach (var pair in UiPalette.ButtonStates(light).Concat(UiPalette.SurfaceText(light)).Concat(UiPalette.GroupChips()))
+            {
+                var ratio = UiPalette.Contrast(pair.Background, pair.Foreground);
+                Assert.True(ratio >= UiPalette.MinimumContrast, $"{(light ? "light" : "dark")} {pair.State} {pair.Foreground} on {pair.Background} is {ratio:0.00}");
+            }
+        }
+    }
+
+    [Fact]
+    public void Update_feed_defaults_to_the_public_repo_and_hides_tokens()
+    {
+        Assert.Equal(UpdateFeed.DefaultRepoUrl, UpdateFeed.Resolve(null, null));
+        Assert.Equal(UpdateFeed.DefaultRepoUrl, UpdateFeed.Resolve("   ", null));
+        Assert.Equal("https://github.com/rkhakov/ticker-launcher-releases", UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher-releases/", null));
+        Assert.False(UpdateFeed.IsAcceptableFeed("https://user:ghp_secret@github.com/rkhakov/ticker-launcher"));
+        Assert.False(UpdateFeed.IsAcceptableFeed("http://github.com/rkhakov/ticker-launcher-releases"));
+        Assert.Equal("C:\\feed", UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher-releases", "C:\\feed"));
+        Assert.Equal("Доступна версия 1.0.1 — перезапустить?", UpdateFeed.RestartPrompt("1.0.1"));
+        Assert.False(UpdateFeed.ShouldNotify(popupOpen: true));
+        Assert.Equal("token ***", UpdateFeed.Redact("token ghp_secret", "ghp_secret"));
+        Assert.DoesNotContain("ghp_secret", UpdateFeed.DefaultRepoUrl);
+        Assert.Equal(2, TickerParser.PeekGroup("2 a", 1));
+        Assert.Equal(4, TickerParser.PeekGroup("4:", 1));
+        Assert.Equal(1, TickerParser.PeekGroup("AAPL", 1));
     }
 }

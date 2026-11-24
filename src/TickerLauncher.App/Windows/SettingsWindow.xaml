@@ -2,91 +2,151 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Ticker Launcher"
-        Width="520"
-        SizeToContent="Height"
+        Width="560"
+        Height="740"
+        MinWidth="480"
+        MinHeight="520"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
-        ResizeMode="NoResize"
+        ResizeMode="CanResize"
         WindowStartupLocation="CenterScreen"
         FontFamily="{DynamicResource UiFont}"
+        TextOptions.TextFormattingMode="Display"
         MouseLeftButtonDown="OnDrag">
-  <Window.Resources>
-    <Style TargetType="TextBox">
-      <Setter Property="Background" Value="{DynamicResource Input}"/>
-      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-      <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}"/>
-      <Setter Property="CaretBrush" Value="{DynamicResource Accent}"/>
-    </Style>
-    <Style TargetType="Button">
-      <Setter Property="Background" Value="{DynamicResource Row}"/>
-      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-      <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}"/>
-      <Setter Property="Padding" Value="12,6"/>
-      <Setter Property="Cursor" Value="Hand"/>
-    </Style>
-  </Window.Resources>
-  <Border Margin="18" CornerRadius="20" Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
+  <Border Margin="16" CornerRadius="22" Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
     <Border.Effect>
-      <DropShadowEffect BlurRadius="28" ShadowDepth="0" Opacity="0.45" Color="#000000"/>
+      <DropShadowEffect BlurRadius="32" ShadowDepth="0" Opacity="0.45" Color="#000000"/>
     </Border.Effect>
-    <StackPanel Margin="24,18,24,20">
-      <DockPanel Margin="0,0,0,14">
-        <Button DockPanel.Dock="Right" Content="✕" Width="32" Height="32" Click="OnClose" Foreground="{DynamicResource Muted}" Background="Transparent" BorderThickness="0"/>
-        <TextBlock Text="Настройки" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Text}" VerticalAlignment="Center"/>
+    <DockPanel Margin="8">
+      <DockPanel DockPanel.Dock="Top" Margin="16,12,12,8">
+        <Button DockPanel.Dock="Right" Content="Закрыть" Style="{DynamicResource SecondaryButton}" Click="OnClose" Padding="12,6"/>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="Настройки" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/>
+          <TextBlock Text="Только TWS. Заявки не отправляются." FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
+        </StackPanel>
       </DockPanel>
 
-      <TextBlock Text="Группа окон TWS" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-      <ComboBox x:Name="GroupBox" Margin="0,0,0,12"/>
+      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,1,0,0" Margin="8,0,8,8" Padding="8,12,8,4">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Content="Сохранить" Style="{DynamicResource PrimaryButton}" Click="OnSave" Margin="8,0,0,0"/>
+          <Button DockPanel.Dock="Right" Content="Отмена" Style="{DynamicResource SecondaryButton}" Click="OnClose"/>
+          <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="13" VerticalAlignment="Center"/>
+        </DockPanel>
+      </Border>
 
-      <TextBlock Text="Горячая клавиша" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-      <DockPanel Margin="0,0,0,12">
-        <Button DockPanel.Dock="Right" Content="Задать" Margin="8,0,0,0" Padding="12,6" Click="OnCaptureHotkey"/>
-        <TextBox x:Name="HotkeyBox" Padding="10,8" FontSize="15"/>
-      </DockPanel>
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8,0,8,8">
+        <StackPanel>
+          <Border Style="{DynamicResource SectionCard}">
+            <StackPanel>
+              <TextBlock Text="Подключение" Style="{DynamicResource SectionTitle}"/>
+              <TextBlock Text="TWS на этом компьютере. 7497 — paper, 7496 — live." Style="{DynamicResource Hint}"/>
+              <TextBlock Text="Адрес" Style="{DynamicResource FieldLabel}"/>
+              <TextBox x:Name="HostBox" Margin="0,0,0,10"/>
+              <UniformGrid Columns="2" Margin="0,0,0,10">
+                <StackPanel Margin="0,0,8,0">
+                  <TextBlock Text="Порт" Style="{DynamicResource FieldLabel}"/>
+                  <TextBox x:Name="PortBox"/>
+                </StackPanel>
+                <StackPanel Margin="8,0,0,0">
+                  <TextBlock Text="clientId" Style="{DynamicResource FieldLabel}"/>
+                  <TextBox x:Name="ClientIdBox"/>
+                </StackPanel>
+              </UniformGrid>
+              <DockPanel Margin="0,4,0,0">
+                <Ellipse x:Name="StatusDot" Width="10" Height="10" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,8,0" Fill="{DynamicResource Danger}"/>
+                <Button x:Name="TestButton" DockPanel.Dock="Right" Content="Проверить соединение" Style="{DynamicResource SecondaryButton}" Click="OnSelfTest" Margin="12,0,0,0"/>
+                <TextBlock x:Name="StatusText" Text="Нет соединения" Foreground="{DynamicResource Text}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+              </DockPanel>
+            </StackPanel>
+          </Border>
 
-      <TextBlock Text="Адрес TWS" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-      <TextBox x:Name="HostBox" Padding="10,8" Margin="0,0,0,12"/>
+          <Border Style="{DynamicResource SectionCard}">
+            <StackPanel>
+              <TextBlock Text="Группа TWS" Style="{DynamicResource SectionTitle}"/>
+              <TextBlock Text="Цвет как у цепочки в заголовке окна. Смените тикер в BookTrader — ниже появится номер группы." Style="{DynamicResource Hint}" TextWrapping="Wrap"/>
+              <TextBlock Text="Группа по умолчанию" Style="{DynamicResource FieldLabel}"/>
+              <ItemsControl x:Name="GroupPicker" Margin="0,0,0,12">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel/>
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Button Margin="0,0,8,8" Padding="0" Cursor="Hand" Click="OnPickGroup" Tag="{Binding GroupId}" Style="{DynamicResource SecondaryButton}" HorizontalContentAlignment="Left">
+                      <StackPanel Orientation="Horizontal">
+                        <Border Background="{Binding Chip}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0">
+                          <TextBlock Text="{Binding GroupId}" Foreground="{Binding ChipText}" FontWeight="SemiBold"/>
+                        </Border>
+                        <TextBlock Text="{Binding Caption}" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="Сейчас в TWS" Style="{DynamicResource FieldLabel}"/>
+              <ItemsControl x:Name="GroupList">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Button Margin="0,0,0,6" Padding="10,8" HorizontalContentAlignment="Stretch" Cursor="Hand" Click="OnPickGroup" Tag="{Binding GroupId}" Style="{DynamicResource SecondaryButton}" Background="{Binding RowBackground}">
+                      <DockPanel>
+                        <Border DockPanel.Dock="Left" Background="{Binding Chip}" CornerRadius="6" Padding="7,2" Margin="0,0,10,0" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding GroupId}" Foreground="{Binding ChipText}" FontWeight="SemiBold"/>
+                        </Border>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Detail}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        <TextBlock Text="{Binding Symbol}" Foreground="{DynamicResource Text}" FontSize="15" VerticalAlignment="Center"/>
+                      </DockPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock x:Name="GroupsEmpty" Text="Список появится после соединения с TWS." Style="{DynamicResource Hint}" Margin="0,4,0,0"/>
+            </StackPanel>
+          </Border>
 
-      <UniformGrid Columns="2" Margin="0,0,0,12">
-        <StackPanel Margin="0,0,8,0">
-          <TextBlock Text="Порт" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-          <TextBox x:Name="PortBox" Padding="10,8"/>
+          <Border Style="{DynamicResource SectionCard}">
+            <StackPanel>
+              <TextBlock Text="Горячая клавиша" Style="{DynamicResource SectionTitle}"/>
+              <TextBlock Text="Ctrl+Space часто занят переключением языка. Попробуйте Ctrl+Alt+Space." Style="{DynamicResource Hint}"/>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Задать" Style="{DynamicResource SecondaryButton}" Margin="8,0,0,0" Click="OnCaptureHotkey"/>
+                <TextBox x:Name="HotkeyBox"/>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{DynamicResource SectionCard}">
+            <StackPanel>
+              <TextBlock Text="Поведение" Style="{DynamicResource SectionTitle}"/>
+              <UniformGrid Columns="2" Margin="0,0,0,12">
+                <StackPanel Margin="0,0,8,0">
+                  <TextBlock Text="Сколько тикеров помнить" Style="{DynamicResource FieldLabel}"/>
+                  <TextBox x:Name="HistoryBox"/>
+                </StackPanel>
+                <StackPanel Margin="8,0,0,0">
+                  <TextBlock Text="Тема" Style="{DynamicResource FieldLabel}"/>
+                  <ComboBox x:Name="ThemeBox"/>
+                </StackPanel>
+              </UniformGrid>
+              <CheckBox x:Name="AutostartBox" Content="Запускать вместе с Windows"/>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{DynamicResource SectionCard}">
+            <StackPanel>
+              <TextBlock Text="О программе" Style="{DynamicResource SectionTitle}"/>
+              <TextBlock x:Name="VersionLine" Foreground="{DynamicResource Text}" FontSize="15" Margin="0,0,0,8"/>
+              <TextBlock Text="Канал обновлений" Style="{DynamicResource FieldLabel}"/>
+              <TextBox x:Name="UpdateUrlBox" Margin="0,0,0,4"/>
+              <TextBlock Text="Пусто — публичный репозиторий с установщиками. Токен нужен только для приватного канала и остаётся в settings.json на этом компьютере." Style="{DynamicResource Hint}" TextWrapping="Wrap"/>
+              <TextBlock Text="Токен (необязательно)" Style="{DynamicResource FieldLabel}"/>
+              <PasswordBox x:Name="UpdateTokenBox" Margin="0,0,0,12"/>
+              <Button x:Name="UpdateButton" Content="Проверить обновления" Style="{DynamicResource SecondaryButton}" HorizontalAlignment="Left" Click="OnCheckUpdates"/>
+            </StackPanel>
+          </Border>
         </StackPanel>
-        <StackPanel Margin="8,0,0,0">
-          <TextBlock Text="clientId" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-          <TextBox x:Name="ClientIdBox" Padding="10,8"/>
-        </StackPanel>
-      </UniformGrid>
-
-      <UniformGrid Columns="2" Margin="0,0,0,12">
-        <StackPanel Margin="0,0,8,0">
-          <TextBlock Text="Размер истории" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-          <TextBox x:Name="HistoryBox" Padding="10,8"/>
-        </StackPanel>
-        <StackPanel Margin="8,0,0,0">
-          <TextBlock Text="Тема" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-          <ComboBox x:Name="ThemeBox"/>
-        </StackPanel>
-      </UniformGrid>
-
-      <TextBlock Text="Группы TWS" Foreground="{DynamicResource Muted}" Margin="0,4,0,4"/>
-      <TextBlock Text="Смените тикер в BookTrader — здесь обновится номер группы. Нажмите строку, чтобы выбрать её." TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
-      <ItemsControl x:Name="GroupList" Margin="0,0,0,12">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate>
-            <Button Content="{Binding Label}" Tag="{Binding GroupId}" Click="OnPickGroup" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,2,0,2"/>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-
-      <CheckBox x:Name="AutostartBox" Content="Запускать вместе с Windows" Foreground="{DynamicResource Text}" Margin="0,0,0,16"/>
-
-      <DockPanel Margin="0,0,0,12">
-        <Button x:Name="SaveButton" Content="Сохранить" Padding="16,8" Margin="0,0,8,0" Click="OnSave"/>
-        <Button x:Name="TestButton" Content="Проверить соединение" Padding="16,8" Click="OnSelfTest"/>
-      </DockPanel>
-      <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{DynamicResource Text}" FontSize="14" MinHeight="48"/>
-    </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
   </Border>
 </Window>

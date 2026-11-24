@@ -34,6 +34,12 @@ public sealed class AppHost
 
     public event Action<string>? Toast;
 
+    public event Action? UpdateCheckRequested;
+
+    public event Action<AppSettings>? SettingsChanged;
+
+    public void RequestUpdateCheck() => UpdateCheckRequested?.Invoke();
+
     public void Notify(string message)
     {
         if (!string.IsNullOrWhiteSpace(message))
@@ -78,6 +84,7 @@ public sealed class AppHost
         if (!HotkeyParser.TryParse(normalized.Hotkey, out var chord, out _))
             return "Некорректная горячая клавиша";
 
+        SettingsChanged?.Invoke(normalized);
         return _hotkey.TryApply(chord, out var error) ? "" : error;
     }
 }

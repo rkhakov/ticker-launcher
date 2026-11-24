@@ -1,0 +1,68 @@
+namespace TickerLauncher.Core.Updates;
+
+/// <summary>
+/// Where the installed app looks for Velopack releases. The default is a public
+/// binaries repository because the source repository is private and anonymous
+/// GitHub update checks against it fail. A token is never part of the feed URL.
+/// </summary>
+public static class UpdateFeed
+{
+    public const string DefaultRepoUrl = "https://github.com/rkhakov/ticker-launcher-releases";
+
+    public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(4);
+
+    public static string Resolve(string? configured, string? environmentOverride)
+    {
+        if (!string.IsNullOrWhiteSpace(environmentOverride))
+            return environmentOverride.Trim();
+
+        if (string.IsNullOrWhiteSpace(configured) || !IsAcceptableFeed(configured))
+            return DefaultRepoUrl;
+
+        return configured.Trim().TrimEnd('/');
+    }
+
+    public static bool IsAcceptableFeed(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return true;
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+            return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return string.IsNullOrEmpty(uri.UserInfo);
+    }
+
+    public static bool IsGitHubRepository(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+        if (!string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var parts = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2;
+    }
+
+    public static string? NormalizeToken(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+            return null;
+        var trimmed = token.Trim();
+        if (trimmed.Length is 0 or > 500)
+            return null;
+        return trimmed;
+    }
+
+    public static string RestartPrompt(string version) => $"Доступна версия {version} — перезапустить?";
+
+    public static bool ShouldNotify(bool popupOpen) => !popupOpen;
+
+    public static string Redact(string? text, string? secret)
+    {
+        if (string.IsNullOrEmpty(text))
+            return "";
+        if (string.IsNullOrEmpty(secret))
+            return text;
+        return text.Replace(secret, "***", StringComparison.Ordinal);
+    }
+}

@@ -1,8 +1,10 @@
 using System.Windows;
 using System.Windows.Input;
+using TickerLauncher.App.Theme;
 using TickerLauncher.Core.Hotkey;
 using TickerLauncher.Core.Settings;
 using TickerLauncher.Core.Text;
+using TickerLauncher.Core.Theme;
 using TickerLauncher.Ib;
 
 namespace TickerLauncher.App.Windows;
@@ -11,51 +13,94 @@ public partial class SettingsWindow : Window
 {
     private readonly AppHost _host;
     private bool _captureHotkey;
+    private int _group = 1;
 
     public SettingsWindow(AppHost host)
     {
         _host = host;
         InitializeComponent();
-        for (var group = 1; group <= 7; group++)
-            GroupBox.Items.Add(group);
         ThemeBox.Items.Add("Тёмная");
         ThemeBox.Items.Add("Светлая");
         HotkeyBox.PreviewKeyDown += OnHotkeyPreview;
         LoadFrom(host.Settings);
         host.Connection.DisplayGroupsChanged += OnGroupsChanged;
-        Closed += (_, _) => host.Connection.DisplayGroupsChanged -= OnGroupsChanged;
+        host.Connection.StateChanged += OnLinkChanged;
+        Closed += (_, _) =>
+        {
+            host.Connection.DisplayGroupsChanged -= OnGroupsChanged;
+            host.Connection.StateChanged -= OnLinkChanged;
+        };
         RefreshGroups();
+        RefreshStatus();
     }
 
     private void OnGroupsChanged() => Dispatcher.BeginInvoke(RefreshGroups);
 
-    private void RefreshGroups()
+    private void OnLinkChanged(TickerLauncher.Ib.LinkState _) => Dispatcher.BeginInvoke(RefreshStatus);
+
+    private void RefreshStatus()
     {
-        GroupList.ItemsSource = _host.Connection.DisplayGroups
-            .Select(row => new GroupLine(row.GroupId, FormatGroup(row)))
-            .ToList();
+        var (text, color) = _host.Connection.State switch
+        {
+            TickerLauncher.Ib.LinkState.Connected => ("TWS подключена", "Ok"),
+            TickerLauncher.Ib.LinkState.Connecting => ("Подключение…", "Accent"),
+            _ => ("Нет соединения", "Danger")
+        };
+        StatusText.Text = text;
+        if (TryFindResource(color) is System.Windows.Media.Brush brush)
+            StatusDot.Fill = brush;
     }
 
-    private static string FormatGroup(DisplayGroupRow row)
+    private void RefreshGroups()
     {
-        if (string.IsNullOrWhiteSpace(row.ContractInfo))
-            return row.GroupId + ": пусто";
-        if (string.IsNullOrWhiteSpace(row.Symbol))
-            return row.GroupId + ": " + row.ContractInfo;
-        return row.GroupId + ": " + row.Symbol + " (" + row.ContractInfo + ")";
+        var selected = _group;
+        GroupPicker.ItemsSource = Enumerable.Range(1, 7).Select(group => Chip(group, group == selected ? "выбрана" : "")).ToList();
+        var rows = _host.Connection.DisplayGroups.Select(row => LiveRow(row, selected)).ToList();
+        GroupList.ItemsSource = rows;
+        GroupsEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private static GroupChip Chip(int group, string caption) => new(
+        group,
+        caption,
+        Brush(UiPalette.GroupFill(group)),
+        Brush(UiPalette.GroupText(group)),
+        "—",
+        "",
+        System.Windows.Media.Brushes.Transparent);
+
+    private GroupRow LiveRow(DisplayGroupRow row, int selected)
+    {
+        var empty = string.IsNullOrWhiteSpace(row.ContractInfo)
+            || row.ContractInfo.Equals("none", StringComparison.OrdinalIgnoreCase);
+        var symbol = empty ? "—" : string.IsNullOrWhiteSpace(row.Symbol) ? row.ContractInfo : row.Symbol;
+        var detail = empty ? "" : row.ContractInfo;
+        var background = row.GroupId == selected ? BrushOf("RowSelected") : BrushOf("Row");
+        return new GroupRow(row.GroupId, symbol, detail, Brush(UiPalette.GroupFill(row.GroupId)), Brush(UiPalette.GroupText(row.GroupId)), background);
+    }
+
+    private static System.Windows.Media.SolidColorBrush Brush(string hex)
+    {
+        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+        var brush = new System.Windows.Media.SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private System.Windows.Media.Brush BrushOf(string key) => TryFindResource(key) as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Transparent;
 
     private void OnPickGroup(object sender, RoutedEventArgs e)
     {
         if (sender is System.Windows.Controls.Button button && int.TryParse(button.Tag?.ToString(), out var group))
-            GroupBox.SelectedItem = group;
+        {
+            _group = group;
+            RefreshGroups();
+        }
     }
-
-    private sealed record GroupLine(int GroupId, string Label);
 
     public void LoadFrom(AppSettings settings)
     {
-        GroupBox.SelectedItem = settings.DisplayGroup;
+        _group = settings.DisplayGroup;
         HotkeyBox.Text = settings.Hotkey;
         HostBox.Text = settings.Host;
         PortBox.Text = settings.Port.ToString();
@@ -63,7 +108,12 @@ public partial class SettingsWindow : Window
         HistoryBox.Text = settings.HistorySize.ToString();
         ThemeBox.SelectedIndex = string.Equals(settings.Theme, "light", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         AutostartBox.IsChecked = settings.Autostart;
-        Message.Text = "Порт 7497 — paper, 7496 — live. Заявки это окно не отправляет.";
+        UpdateUrlBox.Text = settings.UpdateUrl;
+        UpdateTokenBox.Password = settings.UpdateToken;
+        VersionLine.Text = "Версия " + AppVersion.Display;
+        Message.Text = "";
+        RefreshGroups();
+        RefreshStatus();
     }
 
     private void OnSave(object sender, RoutedEventArgs e)
@@ -71,10 +121,14 @@ public partial class SettingsWindow : Window
         if (!TryRead(out var settings, out var problem))
         {
             Message.Text = problem;
+            Message.Foreground = BrushOf("Danger");
             return;
         }
 
         var hotkeyError = _host.Apply(settings);
+        ThemeManager.Apply(settings.Theme);
+        RefreshGroups();
+        Message.Foreground = BrushOf("Text");
         Message.Text = string.IsNullOrEmpty(hotkeyError)
             ? "Сохранено. Горячая клавиша и порт применяются сразу."
             : "Сохранено, но горячая клавиша не включилась: " + hotkeyError;
@@ -83,7 +137,8 @@ public partial class SettingsWindow : Window
     private async void OnSelfTest(object sender, RoutedEventArgs e)
     {
         TestButton.IsEnabled = false;
-        Message.Text = "Проверяю paper/live TWS… заявки не отправляются, группа окон не меняется.";
+        Message.Foreground = BrushOf("Text");
+        Message.Text = "Проверяю TWS… заявки не отправляются, группа окон не меняется.";
         try
         {
             var report = await _host.Connection.SelfTestAsync();
@@ -92,6 +147,7 @@ public partial class SettingsWindow : Window
         catch (Exception ex)
         {
             _host.Log.Error("self-test failed: " + ex.Message);
+            Message.Foreground = BrushOf("Danger");
             Message.Text = "Проверка не выполнена: " + ex.Message;
         }
         finally
@@ -100,9 +156,12 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnCheckUpdates(object sender, RoutedEventArgs e) => _host.RequestUpdateCheck();
+
     private void OnCaptureHotkey(object sender, RoutedEventArgs e)
     {
         _captureHotkey = true;
+        Message.Foreground = BrushOf("Text");
         Message.Text = "Нажмите сочетание с Ctrl, Alt, Shift или Win. Esc — отмена.";
         HotkeyBox.Focus();
     }
@@ -144,6 +203,7 @@ public partial class SettingsWindow : Window
         var text = string.Join('+', parts);
         if (!HotkeyParser.TryParse(text, out var chord, out _))
         {
+            Message.Foreground = BrushOf("Danger");
             Message.Text = "Нужен хотя бы один модификатор: Ctrl, Alt, Shift или Win.";
             return;
         }
@@ -156,8 +216,7 @@ public partial class SettingsWindow : Window
     {
         settings = _host.Settings.Clone();
         problem = "";
-        if (GroupBox.SelectedItem is int group)
-            settings.DisplayGroup = group;
+        settings.DisplayGroup = _group;
         settings.Hotkey = HotkeyBox.Text.Trim();
         settings.Host = HostBox.Text.Trim();
         if (!int.TryParse(PortBox.Text.Trim(), out var port))
@@ -183,6 +242,8 @@ public partial class SettingsWindow : Window
         settings.HistorySize = history;
         settings.Theme = ThemeBox.SelectedIndex == 1 ? "light" : "dark";
         settings.Autostart = AutostartBox.IsChecked == true;
+        settings.UpdateUrl = UpdateUrlBox.Text.Trim();
+        settings.UpdateToken = UpdateTokenBox.Password;
 
         var problems = SettingsValidator.Problems(settings);
         if (problems.Count > 0)
@@ -195,6 +256,8 @@ public partial class SettingsWindow : Window
                 "clientId" => "clientId должен быть от 0 до 999999.",
                 "history" => "Размер истории — от 1 до 200.",
                 "hotkey" => "Горячая клавиша задаётся как Ctrl+Space.",
+                "updateUrl" => "Канал обновлений — адрес https:// без логина и пароля в ссылке.",
+                "updateToken" => "Токен слишком длинный.",
                 _ => "Проверьте поля настроек."
             };
             return false;
@@ -225,7 +288,11 @@ public partial class SettingsWindow : Window
 
     private void OnDrag(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not System.Windows.Controls.TextBox)
+        if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not System.Windows.Controls.TextBox and not System.Windows.Controls.PasswordBox)
             DragMove();
     }
+
+    private sealed record GroupChip(int GroupId, string Caption, System.Windows.Media.Brush Chip, System.Windows.Media.Brush ChipText, string Symbol, string Detail, System.Windows.Media.Brush RowBackground);
+
+    private sealed record GroupRow(int GroupId, string Symbol, string Detail, System.Windows.Media.Brush Chip, System.Windows.Media.Brush ChipText, System.Windows.Media.Brush RowBackground);
 }

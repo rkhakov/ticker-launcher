@@ -1,3 +1,5 @@
+using TickerLauncher.Core.Updates;
+
 namespace TickerLauncher.Core.Settings;
 
 public static class SettingsValidator
@@ -25,6 +27,10 @@ public static class SettingsValidator
             normalized.HistorySize = 30;
 
         normalized.Theme = string.Equals(normalized.Theme, "light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark";
+        normalized.UpdateUrl = string.IsNullOrWhiteSpace(source.UpdateUrl) ? "" : source.UpdateUrl.Trim().TrimEnd('/');
+        if (!UpdateFeed.IsAcceptableFeed(normalized.UpdateUrl))
+            normalized.UpdateUrl = "";
+        normalized.UpdateToken = UpdateFeed.NormalizeToken(source.UpdateToken) ?? "";
 
         if (!Hotkey.HotkeyParser.TryParse(normalized.Hotkey, out var chord, out _))
             normalized.Hotkey = "Ctrl+Space";
@@ -52,6 +58,10 @@ public static class SettingsValidator
         if (!string.Equals(settings.Theme, "dark", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(settings.Theme, "light", StringComparison.OrdinalIgnoreCase))
             problems.Add("theme");
+        if (!UpdateFeed.IsAcceptableFeed(settings.UpdateUrl))
+            problems.Add("updateUrl");
+        if (!string.IsNullOrWhiteSpace(settings.UpdateToken) && UpdateFeed.NormalizeToken(settings.UpdateToken) == null)
+            problems.Add("updateToken");
         return problems;
     }
 }

@@ -18,6 +18,14 @@ public sealed class AppSettings
 
     public string Theme { get; set; } = "dark";
 
+    /// <summary>
+    /// Empty means the public releases repository. A personal access token for a
+    /// private feed lives only in this file on the machine, never in the exe.
+    /// </summary>
+    public string UpdateUrl { get; set; } = "";
+
+    public string UpdateToken { get; set; } = "";
+
     public AppSettings Clone() => new()
     {
         DisplayGroup = DisplayGroup,
@@ -27,6 +35,8 @@ public sealed class AppSettings
         ClientId = ClientId,
         Autostart = Autostart,
         HistorySize = HistorySize,
-        Theme = Theme
+        Theme = Theme,
+        UpdateUrl = UpdateUrl,
+        UpdateToken = UpdateToken
     };
 }

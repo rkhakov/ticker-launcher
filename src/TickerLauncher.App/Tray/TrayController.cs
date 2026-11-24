@@ -11,7 +11,11 @@ internal sealed class TrayController : IDisposable
     private readonly Icon _connecting;
     private readonly Icon _disconnected;
 
-    public TrayController(Action openPopup, Action openSettings, Action reconnect, Action exit)
+    private readonly ToolStripMenuItem _restartItem;
+
+    public event Action? BalloonClicked;
+
+    public TrayController(Action openPopup, Action openSettings, Action reconnect, Action checkUpdates, Action exit)
     {
         _connected = TrayIcons.Create(Color.FromArgb(80, 210, 140), _handles);
         _connecting = TrayIcons.Create(Color.FromArgb(226, 177, 90), _handles);
@@ -21,6 +25,9 @@ internal sealed class TrayController : IDisposable
         menu.Items.Add("Ввести тикер", null, (_, _) => openPopup());
         menu.Items.Add("Настройки", null, (_, _) => openSettings());
         menu.Items.Add("Переподключить", null, (_, _) => reconnect());
+        menu.Items.Add("Проверить обновления", null, (_, _) => checkUpdates());
+        _restartItem = new ToolStripMenuItem("Перезапустить и обновить") { Visible = false };
+        menu.Items.Add(_restartItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => exit());
 
@@ -36,6 +43,22 @@ internal sealed class TrayController : IDisposable
             if (args.Button == MouseButtons.Left)
                 openPopup();
         };
+        _icon.BalloonTipClicked += (_, _) => BalloonClicked?.Invoke();
+    }
+
+    public void OfferRestart(string version, Action restart)
+    {
+        _restartItem.Text = "Перезапустить и обновить (" + version + ")";
+        _restartItem.Tag = restart;
+        _restartItem.Visible = true;
+        _restartItem.Click -= OnRestartClick;
+        _restartItem.Click += OnRestartClick;
+    }
+
+    private void OnRestartClick(object? sender, EventArgs e)
+    {
+        if (_restartItem.Tag is Action restart)
+            restart();
     }
 
     public void SetState(TickerLauncher.Ib.LinkState state)
@@ -57,11 +80,11 @@ internal sealed class TrayController : IDisposable
         }
     }
 
-    public void Balloon(string message)
+    public void Balloon(string message, bool info = false)
     {
         try
         {
-            _icon.ShowBalloonTip(4000, "Ticker Launcher", message, ToolTipIcon.Warning);
+            _icon.ShowBalloonTip(4000, "Ticker Launcher", message, info ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
         catch (Exception)
         {

@@ -20,20 +20,32 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Test
+        env:
+          TL_SCREENSHOT_DIR: ${{ github.workspace }}/ui-screenshots
         run: dotnet test TickerLauncher.sln --configuration Release --logger "console;verbosity=minimal"
 
-      - name: Publish self-contained exe
-        run: >
-          dotnet publish src/TickerLauncher.App/TickerLauncher.App.csproj
-          --configuration Release
-          --runtime win-x64
-          --self-contained true
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:EnableCompressionInSingleFile=true
-          --output ${{ github.workspace }}/publish
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: ui-screenshots/
+          if-no-files-found: error
 
-      - name: Smoke test exe
+      - name: Publish self-contained app
+        shell: pwsh
+        run: |
+          $version = "1.0.0"
+          if ($env:GITHUB_REF -like "refs/tags/v*") { $version = $env:GITHUB_REF.Substring("refs/tags/v".Length) }
+          dotnet publish src/TickerLauncher.App/TickerLauncher.App.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            -p:Version=$version `
+            -p:InformationalVersion=$version `
+            --output "${{ github.workspace }}/publish"
+
+      - name: Smoke test published app
         shell: pwsh
         run: |
           Get-Process TickerLauncher -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -57,17 +69,35 @@ jobs:
           if ($text -notmatch "popup shown") { throw "Log does not contain 'popup shown'" }
           if ($text -match " ERROR ") { throw "Log contains an exception" }
 
-      - name: Upload exe
+      - name: Pack, install, and simulate an update
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_CODESIGN_ENDPOINT: ${{ secrets.AZURE_CODESIGN_ENDPOINT }}
+          AZURE_CODESIGN_ACCOUNT: ${{ secrets.AZURE_CODESIGN_ACCOUNT }}
+          AZURE_CODESIGN_PROFILE: ${{ secrets.AZURE_CODESIGN_PROFILE }}
+        run: pwsh -File .github/scripts/velopack.ps1
+
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: TickerLauncher-win-x64
-          path: publish/TickerLauncher.exe
+          name: TickerLauncher-Setup
+          path: |
+            releases/*-Setup.exe
+            releases/*.nupkg
+            releases/releases.win.json
           if-no-files-found: error
 
       - name: GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: publish/TickerLauncher.exe
+          files: |
+            releases/*-Setup.exe
+            releases/*.nupkg
+            releases/releases.win.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using TickerLauncher.App.Native;
 using TickerLauncher.Core.History;
+using TickerLauncher.Core.Theme;
 using TickerLauncher.Core.Ticker;
 using TickerLauncher.Ib;
 
@@ -39,7 +40,7 @@ public partial class LauncherWindow : Window
         _suppress = true;
         Input.Text = "";
         _suppress = false;
-        ErrorLine.Text = "";
+        SetError("");
         _session.SetText("");
         RefreshSuggestions();
         UpdateStatus();
@@ -157,7 +158,7 @@ public partial class LauncherWindow : Window
 
         _busy = true;
         var text = _session.TextForEnter();
-        ErrorLine.Text = "";
+        SetError("");
         StatusLine.Text = "Проверяю тикер…";
         try
         {
@@ -173,14 +174,14 @@ public partial class LauncherWindow : Window
 
             if (result.Ok)
                 StatusLine.Text = result.Message;
-            ErrorLine.Text = result.Ok ? "" : result.Message;
+            SetError(result.Ok ? "" : result.Message);
             UpdateStatus();
             Input.Focus();
         }
         catch (Exception ex)
         {
             _host.Log.Error("launch failed: " + ex.Message);
-            ErrorLine.Text = "Не удалось связаться с TWS";
+            SetError("Не удалось связаться с TWS");
             UpdateStatus();
         }
         finally
@@ -227,6 +228,28 @@ public partial class LauncherWindow : Window
 
         Suggestions.ItemsSource = rows;
         Placeholder.Visibility = string.IsNullOrEmpty(Input.Text) ? Visibility.Visible : Visibility.Collapsed;
+        var target = TickerParser.PeekGroup(Input.Text, _host.Settings.DisplayGroup);
+        GroupChip.Background = Frozen(UiPalette.GroupFill(target));
+        GroupChipText.Foreground = Frozen(UiPalette.GroupText(target));
+        GroupChipText.Text = target.ToString();
+    }
+
+    private void SetError(string text)
+    {
+        ErrorLine.Text = text;
+        var visible = !string.IsNullOrEmpty(text);
+        ErrorLine.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        Shell.BorderBrush = visible
+            ? TryFindResource("Danger") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.IndianRed
+            : TryFindResource("CardBorder") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Transparent;
+        Shell.BorderThickness = new Thickness(visible ? 2 : 1);
+    }
+
+    private static SolidColorBrush Frozen(string hex)
+    {
+        var brush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
     }
 
     private static bool GroupSpecified(string text) =>

@@ -6,18 +6,33 @@ using System.Windows.Threading;
 using TickerLauncher.App.Native;
 using TickerLauncher.App.Theme;
 using TickerLauncher.App.Tray;
+using TickerLauncher.App.Updates;
 using TickerLauncher.App.Windows;
 using TickerLauncher.Core.History;
 using TickerLauncher.Core.Hotkey;
 using TickerLauncher.Core.Logging;
 using TickerLauncher.Core.Settings;
+using TickerLauncher.Core.Updates;
 using TickerLauncher.Ib;
+using Velopack;
 
 namespace TickerLauncher.App;
 
 public partial class App : System.Windows.Application
 {
     public const string TrayCreatedLog = "tray created";
+
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        VelopackApp.Build().Run();
+        if (args.Any(arg => string.Equals(arg, "--update-smoke", StringComparison.OrdinalIgnoreCase)))
+            Environment.Exit(AppUpdate.RunSmoke());
+
+        var app = new App();
+        app.InitializeComponent();
+        app.Run();
+    }
 
     private const string MutexName = @"Local\TickerLauncher.SingleInstance";
     private const string ActivateEventName = @"Local\TickerLauncher.Activate";
@@ -31,6 +46,10 @@ public partial class App : System.Windows.Application
     private GlobalHotkey? _hotkey;
     private HwndSource? _hotkeySource;
     private TrayController? _tray;
+    private AppUpdate? _updates;
+    private string? _pendingUpdate;
+    private bool _updateNoticeDeferred;
+    private bool _restartWhenPopupCloses;
     private LauncherWindow? _launcher;
     private SettingsWindow? _settings;
     private bool _smoke;
@@ -101,7 +120,8 @@ public partial class App : System.Windows.Application
 
         // Tray before hotkey, settings, and TWS. A failure later must not hide the icon.
         System.Windows.Forms.Application.EnableVisualStyles();
-        _tray = new TrayController(OpenPopup, OpenSettings, Reconnect, () => Shutdown(0));
+        _tray = new TrayController(OpenPopup, OpenSettings, Reconnect, CheckUpdates, () => Shutdown(0));
+        _tray.BalloonClicked += OnBalloonClicked;
         _tray.SetState(TickerLauncher.Ib.LinkState.Disconnected);
         _log.Info(TrayCreatedLog);
 
@@ -124,6 +144,8 @@ public partial class App : System.Windows.Application
         TryAttachHotkeyWindow();
         _host = new AppHost(settings, store, history, _log, connection, _hotkey);
         _host.Toast += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message));
+        _host.UpdateCheckRequested += CheckUpdates;
+        _host.SettingsChanged += saved => _updates?.Configure(saved);
         connection.ApiTrace += line => _log.Info(line);
         if (_activatePending)
             Dispatcher.BeginInvoke(OpenSettings);
@@ -148,6 +170,23 @@ public partial class App : System.Windows.Application
         try
         {
             _launcher = new LauncherWindow(_host);
+            _launcher.IsVisibleChanged += (_, _) =>
+            {
+                if (_launcher.IsVisible)
+                    return;
+                if (_restartWhenPopupCloses)
+                {
+                    _restartWhenPopupCloses = false;
+                    _updates?.ApplyAndRestart();
+                    return;
+                }
+
+                if (_updateNoticeDeferred && _pendingUpdate != null)
+                {
+                    _updateNoticeDeferred = false;
+                    _tray?.Balloon(UpdateFeed.RestartPrompt(_pendingUpdate), info: true);
+                }
+            };
             _log.Info("launcher window created");
         }
         catch (Exception ex)
@@ -209,6 +248,14 @@ public partial class App : System.Windows.Application
         };
         connection.Start();
         _log.Info("connection loop started");
+        if (!_smoke)
+        {
+            _updates = new AppUpdate(_log);
+            _updates.Configure(settings);
+            _updates.Ready += version => Dispatcher.BeginInvoke(() => OnUpdateReady(version));
+            _updates.Note += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message, info: true));
+            _updates.Start();
+        }
 
         var showSettings = firstRun || !string.IsNullOrEmpty(hotkeyError);
         var balloon = hotkeyError;
@@ -232,6 +279,7 @@ public partial class App : System.Windows.Application
         {
         }
 
+        _updates?.Dispose();
         _tray?.Dispose();
         _hotkey?.Dispose();
         try
@@ -377,6 +425,42 @@ public partial class App : System.Windows.Application
             _log?.Error("popup show: " + ex);
             _tray?.Balloon("Не удалось открыть окно ввода. См. журнал.");
         }
+    }
+
+    private bool PopupOpen => _launcher?.IsVisible == true;
+
+    private void OnUpdateReady(string version)
+    {
+        _pendingUpdate = version;
+        _tray?.OfferRestart(version, RestartForUpdate);
+        if (UpdateFeed.ShouldNotify(PopupOpen))
+            _tray?.Balloon(UpdateFeed.RestartPrompt(version), info: true);
+        else
+            _updateNoticeDeferred = true;
+    }
+
+    private void OnBalloonClicked()
+    {
+        if (_pendingUpdate != null)
+            RestartForUpdate();
+    }
+
+    private void RestartForUpdate()
+    {
+        if (PopupOpen)
+        {
+            _restartWhenPopupCloses = true;
+            return;
+        }
+
+        _updates?.ApplyAndRestart();
+    }
+
+    private void CheckUpdates()
+    {
+        if (_updates == null)
+            return;
+        _ = _updates.CheckNowAsync();
     }
 
     private void Reconnect()

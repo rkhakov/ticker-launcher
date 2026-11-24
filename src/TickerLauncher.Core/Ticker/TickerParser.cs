@@ -91,6 +91,25 @@ public static partial class TickerParser
         return text;
     }
 
+    /// <summary>
+    /// Group shown while the line is still incomplete. "2 " is group 2
+    /// even before the symbol is valid.
+    /// </summary>
+    public static int PeekGroup(string? raw, int defaultGroup)
+    {
+        if (defaultGroup is < 1 or > 7)
+            defaultGroup = 1;
+        if (string.IsNullOrWhiteSpace(raw))
+            return defaultGroup;
+
+        var text = raw.TrimStart().ToUpper(CultureInfo.InvariantCulture);
+        var match = GroupPeek().Match(text);
+        return match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : defaultGroup;
+    }
+
+    [GeneratedRegex(@"^([1-7])(?:\s|:|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex GroupPeek();
+
     public static string WithGroupPrefix(int? group, bool specified, string symbol)
     {
         if (specified && group is >= 1 and <= 7)

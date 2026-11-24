@@ -3,6 +3,8 @@ using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using TickerLauncher.App.Theme;
 using TickerLauncher.App.Tray;
 using TickerLauncher.App.Windows;
 using TickerLauncher.Core.History;
@@ -61,9 +63,21 @@ public class StaStartupTests
         {
             try
             {
-                var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                if (!app.Resources.MergedDictionaries.OfType<ResourceDictionary>().Any(item => item.Source?.OriginalString.Contains("Controls.xaml", StringComparison.OrdinalIgnoreCase) == true))
+                {
+                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
+                    {
+                        Source = new Uri("pack://application:,,,/TickerLauncher;component/Theme/Controls.xaml", UriKind.Absolute)
+                    });
+                }
+
                 var dir = Path.Combine(Path.GetTempPath(), "tl-sta-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(dir);
+                var shots = Environment.GetEnvironmentVariable("TL_SCREENSHOT_DIR");
+                if (string.IsNullOrWhiteSpace(shots))
+                    shots = Path.Combine(dir, "ui");
+                Directory.CreateDirectory(shots);
                 var host = new AppHost(
                     new AppSettings(),
                     new JsonSettingsStore(Path.Combine(dir, "settings.json")),
@@ -71,6 +85,9 @@ public class StaStartupTests
                     new RollingFileLog(Path.Combine(dir, "log.txt")),
                     new TwConnection(new TwConnectionOptions { Port = 1, ConnectTimeout = TimeSpan.FromMilliseconds(200) }),
                     new TickerLauncher.App.Native.GlobalHotkey());
+                host.History.Remember("AAPL");
+                host.History.Remember("AMD");
+                ThemeManager.Apply("dark");
                 var launcher = new LauncherWindow(host);
                 launcher.Show();
                 if (!launcher.IsVisible || launcher.ActualWidth < 50)
@@ -79,6 +96,17 @@ public class StaStartupTests
                 settings.Show();
                 if (!settings.IsVisible)
                     throw new InvalidOperationException("settings window was not shown");
+                Capture(settings, launcher, shots, "dark");
+                ThemeManager.Apply("light");
+                settings.LoadFrom(host.Settings);
+                Capture(settings, launcher, shots, "light");
+                foreach (var name in new[] { "settings-dark.png", "settings-dark-hover.png", "popup-dark.png", "settings-light.png", "settings-light-hover.png", "popup-light.png" })
+                {
+                    var file = new FileInfo(Path.Combine(shots, name));
+                    if (!file.Exists || file.Length < 8000)
+                        throw new InvalidOperationException("screenshot missing or empty: " + file.FullName);
+                }
+
                 settings.Close();
                 launcher.Close();
                 GC.KeepAlive(app);
@@ -95,7 +123,64 @@ public class StaStartupTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.IsBackground = true;
         thread.Start();
-        Assert.True(done.Wait(TimeSpan.FromSeconds(20)), "STA window construction hung");
+        Assert.True(done.Wait(TimeSpan.FromSeconds(45)), "STA window construction hung");
         Assert.Null(error?.ToString());
+    }
+
+    private static void Capture(SettingsWindow settings, LauncherWindow launcher, string directory, string theme)
+    {
+        var button = FindButton(settings, "Проверить соединение");
+        Save(settings, Path.Combine(directory, "settings-" + theme + ".png"));
+        button.Background = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverBg"];
+        button.Foreground = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverFg"];
+        settings.UpdateLayout();
+        Save(settings, Path.Combine(directory, "settings-" + theme + "-hover.png"));
+        var input = (System.Windows.Controls.TextBox)launcher.FindName("Input");
+        input.Text = "A";
+        launcher.UpdateLayout();
+        Save(launcher, Path.Combine(directory, "popup-" + theme + ".png"));
+    }
+
+    private static System.Windows.Controls.Button FindButton(DependencyObject root, string content)
+    {
+        var found = FindButtonOrNull(root, content);
+        if (found == null)
+            throw new InvalidOperationException("button not found: " + content);
+        return found;
+    }
+
+    private static System.Windows.Controls.Button? FindButtonOrNull(DependencyObject root, string content)
+    {
+        if (root is System.Windows.Controls.Button button && button.Content as string == content)
+            return button;
+        for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var found = FindButtonOrNull(System.Windows.Media.VisualTreeHelper.GetChild(root, index), content);
+            if (found != null)
+                return found;
+        }
+
+        return null;
+    }
+
+    private static void Save(Window window, string path)
+    {
+        window.UpdateLayout();
+        if (window.ActualWidth < 10 || window.ActualHeight < 10)
+        {
+            window.Measure(new System.Windows.Size(720, 800));
+            window.Arrange(new Rect(0, 0, 720, 800));
+            window.UpdateLayout();
+        }
+
+        var width = Math.Max(1, (int)Math.Ceiling(window.ActualWidth));
+        var height = Math.Max(1, (int)Math.Ceiling(window.ActualHeight));
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(window);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var stream = File.Create(path);
+        encoder.Save(stream);
     }
 }
