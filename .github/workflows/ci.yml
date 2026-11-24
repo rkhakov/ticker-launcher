@@ -3,7 +3,11 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -16,4 +20,86 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Test
+        env:
+          TL_SCREENSHOT_DIR: ${{ github.workspace }}/ui-screenshots
         run: dotnet test TickerLauncher.sln --configuration Release --logger "console;verbosity=minimal"
+
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: ui-screenshots/
+          if-no-files-found: error
+
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $version = $env:GITHUB_REF.Substring("refs/tags/v".Length)
+          } else {
+            $version = "1.0.0-ci.$env:GITHUB_RUN_NUMBER"
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Bad version $version" }
+          "PACK_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8NoBOM
+          Write-Host "PACK_VERSION=$version"
+
+      - name: Publish self-contained app
+        shell: pwsh
+        run: |
+          $version = $env:PACK_VERSION
+          dotnet publish src/TickerLauncher.App/TickerLauncher.App.csproj `
+            --configuration Release `
+            --runtime win-x64 `
+            --self-contained true `
+            -p:Version=$version `
+            -p:InformationalVersion=$version `
+            -p:IncludeSourceRevisionInInformationalVersion=false `
+            --output "${{ github.workspace }}/publish"
+
+      - name: Smoke test published app
+        shell: pwsh
+        run: |
+          Get-Process TickerLauncher -ErrorAction SilentlyContinue | Stop-Process -Force
+          $log = Join-Path $env:LOCALAPPDATA "TickerLauncher\logs\ticker-launcher.log"
+          if (Test-Path $log) { Remove-Item $log -Force }
+          $exe = Join-Path "${{ github.workspace }}" "publish\TickerLauncher.exe"
+          $process = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru
+          if (-not $process.WaitForExit(20000)) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+            if (Test-Path $log) { Get-Content $log -Raw | Write-Host }
+            throw "TickerLauncher --smoke-test did not exit within 20 seconds"
+          }
+          if ($process.ExitCode -ne 0) {
+            if (Test-Path $log) { Get-Content $log -Raw | Write-Host }
+            throw "TickerLauncher --smoke-test exited with $($process.ExitCode)"
+          }
+          if (-not (Test-Path $log)) { throw "Log was not created at $log" }
+          $text = Get-Content $log -Raw
+          Write-Host $text
+          if ($text -notmatch "tray created") { throw "Log does not contain 'tray created'" }
+          if ($text -notmatch "popup shown") { throw "Log does not contain 'popup shown'" }
+          if ($text -notmatch "exe icon embedded=True") { throw "Log does not confirm the embedded exe icon" }
+          $versionPattern = [regex]::Escape("version $env:PACK_VERSION")
+          if ($text -notmatch $versionPattern) { throw "Log does not contain version $env:PACK_VERSION" }
+          if ($text -match " ERROR ") { throw "Log contains an exception" }
+
+      - name: Pack, install, and simulate an update
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_CODESIGN_ENDPOINT: ${{ secrets.AZURE_CODESIGN_ENDPOINT }}
+          AZURE_CODESIGN_ACCOUNT: ${{ secrets.AZURE_CODESIGN_ACCOUNT }}
+          AZURE_CODESIGN_PROFILE: ${{ secrets.AZURE_CODESIGN_PROFILE }}
+        run: pwsh -File .github/scripts/velopack.ps1
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: TickerLauncher-Setup
+          path: releases/
+          if-no-files-found: error
+

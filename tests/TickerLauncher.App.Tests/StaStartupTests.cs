@@ -1,0 +1,203 @@
+using System.Drawing;
+using System.IO;
+using System.Threading;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using TickerLauncher.App.Theme;
+using TickerLauncher.App.Tray;
+using TickerLauncher.App.Windows;
+using TickerLauncher.Core.History;
+using TickerLauncher.Core.Logging;
+using TickerLauncher.Core.Settings;
+using TickerLauncher.Ib;
+using Xunit;
+
+namespace TickerLauncher.App.Tests;
+
+public class StaStartupTests
+{
+    [Fact]
+    public void Tray_icon_and_hotkey_window_are_created_on_an_sta_thread()
+    {
+        Exception? error = null;
+        var done = new ManualResetEventSlim(false);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var handles = new List<IntPtr>();
+                using var source = TrayIcons.LoadAppIcon();
+                var icon = TrayIcons.WithStatus(source, Color.FromArgb(80, 210, 140), handles);
+                Assert.True(icon.Width is 16 or 32);
+                using var hotkey = new HwndSource(new HwndSourceParameters("TickerLauncherStaTest")
+                {
+                    Width = 1,
+                    Height = 1,
+                    WindowStyle = unchecked((int)0x80000000)
+                });
+                Assert.NotEqual(IntPtr.Zero, hotkey.Handle);
+                GC.KeepAlive(icon);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            finally
+            {
+                done.Set();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        Assert.True(done.Wait(TimeSpan.FromSeconds(15)), "STA startup hung before the tray icon and hotkey window were created");
+        Assert.Null(error?.ToString());
+    }
+
+    [Fact]
+    public void Launcher_and_settings_windows_can_be_shown_on_an_sta_thread()
+    {
+        Exception? error = null;
+        var done = new ManualResetEventSlim(false);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                if (!app.Resources.MergedDictionaries.OfType<ResourceDictionary>().Any(item => item.Source?.OriginalString.Contains("Controls.xaml", StringComparison.OrdinalIgnoreCase) == true))
+                {
+                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
+                    {
+                        Source = new Uri("pack://application:,,,/TickerLauncher;component/Theme/Controls.xaml", UriKind.Absolute)
+                    });
+                }
+
+                var dir = Path.Combine(Path.GetTempPath(), "tl-sta-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(dir);
+                var shots = Environment.GetEnvironmentVariable("TL_SCREENSHOT_DIR");
+                if (string.IsNullOrWhiteSpace(shots))
+                    shots = Path.Combine(dir, "ui");
+                Directory.CreateDirectory(shots);
+                var host = new AppHost(
+                    new AppSettings(),
+                    new JsonSettingsStore(Path.Combine(dir, "settings.json")),
+                    new TickerHistory(10),
+                    new RollingFileLog(Path.Combine(dir, "log.txt")),
+                    new TwConnection(new TwConnectionOptions { Port = 1, ConnectTimeout = TimeSpan.FromMilliseconds(200) }),
+                    new TickerLauncher.App.Native.GlobalHotkey());
+                host.History.Remember("AAPL");
+                host.History.Remember("AMD");
+                ThemeManager.Apply("dark");
+                var launcher = new LauncherWindow(host);
+                launcher.Show();
+                if (!launcher.IsVisible || launcher.ActualWidth < 50)
+                    throw new InvalidOperationException("launcher window was not shown");
+                var settings = new SettingsWindow(host);
+                settings.Show();
+                if (!settings.IsVisible)
+                    throw new InvalidOperationException("settings window was not shown");
+                SaveTray(shots);
+                Capture(settings, launcher, shots, "dark");
+                ThemeManager.Apply("light");
+                settings.LoadFrom(host.Settings);
+                Capture(settings, launcher, shots, "light");
+                foreach (var name in new[] { "settings-dark.png", "settings-dark-hover.png", "popup-dark.png", "settings-light.png", "settings-light-hover.png", "popup-light.png" })
+                {
+                    var file = new FileInfo(Path.Combine(shots, name));
+                    if (!file.Exists || file.Length < 8000)
+                        throw new InvalidOperationException("screenshot missing or empty: " + file.FullName);
+                }
+
+                var trayShot = new FileInfo(Path.Combine(shots, "tray-icon.png"));
+                if (!trayShot.Exists || trayShot.Length < 80)
+                    throw new InvalidOperationException("tray icon screenshot missing: " + trayShot.FullName);
+
+                settings.Close();
+                launcher.Close();
+                GC.KeepAlive(app);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            finally
+            {
+                done.Set();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        Assert.True(done.Wait(TimeSpan.FromSeconds(45)), "STA window construction hung");
+        Assert.Null(error?.ToString());
+    }
+
+    private static void SaveTray(string directory)
+    {
+        var handles = new List<IntPtr>();
+        using var source = TrayIcons.LoadAppIcon();
+        var icon = TrayIcons.WithStatus(source, Color.FromArgb(80, 210, 140), handles);
+        using var bitmap = icon.ToBitmap();
+        bitmap.Save(Path.Combine(directory, "tray-icon.png"), System.Drawing.Imaging.ImageFormat.Png);
+        foreach (var handle in handles)
+            TrayIcons.Destroy(handle);
+    }
+
+    private static void Capture(SettingsWindow settings, LauncherWindow launcher, string directory, string theme)
+    {
+        var button = FindButton(settings, "Проверить соединение");
+        Save(settings, Path.Combine(directory, "settings-" + theme + ".png"));
+        button.Background = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverBg"];
+        button.Foreground = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverFg"];
+        settings.UpdateLayout();
+        Save(settings, Path.Combine(directory, "settings-" + theme + "-hover.png"));
+        var input = (System.Windows.Controls.TextBox)launcher.FindName("Input");
+        input.Text = "A";
+        launcher.UpdateLayout();
+        Save(launcher, Path.Combine(directory, "popup-" + theme + ".png"));
+    }
+
+    private static System.Windows.Controls.Button FindButton(DependencyObject root, string content)
+    {
+        var found = FindButtonOrNull(root, content);
+        if (found == null)
+            throw new InvalidOperationException("button not found: " + content);
+        return found;
+    }
+
+    private static System.Windows.Controls.Button? FindButtonOrNull(DependencyObject root, string content)
+    {
+        if (root is System.Windows.Controls.Button button && button.Content as string == content)
+            return button;
+        for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var found = FindButtonOrNull(System.Windows.Media.VisualTreeHelper.GetChild(root, index), content);
+            if (found != null)
+                return found;
+        }
+
+        return null;
+    }
+
+    private static void Save(Window window, string path)
+    {
+        window.UpdateLayout();
+        if (window.ActualWidth < 10 || window.ActualHeight < 10)
+        {
+            window.Measure(new System.Windows.Size(720, 800));
+            window.Arrange(new Rect(0, 0, 720, 800));
+            window.UpdateLayout();
+        }
+
+        var width = Math.Max(1, (int)Math.Ceiling(window.ActualWidth));
+        var height = Math.Max(1, (int)Math.Ceiling(window.ActualHeight));
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(window);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var stream = File.Create(path);
+        encoder.Save(stream);
+    }
+}
