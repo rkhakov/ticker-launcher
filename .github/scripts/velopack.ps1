@@ -140,9 +140,18 @@ function Uninstall-App([string]$root) {
 
 function Read-InstalledVersion([string]$root) {
     $sq = Get-ChildItem $root -Recurse -Filter "sq.version" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($sq) { return (Get-Content $sq.FullName -Raw).Trim() }
-    $pkg = Get-ChildItem $root -Recurse -Filter "*-full.nupkg" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($pkg -and $pkg.Name -match '-(.+)-full\.nupkg$') { return $Matches[1] }
+    if ($sq) {
+        $raw = Get-Content $sq.FullName -Raw
+        if ($raw -match '<version>([^<]+)</version>') { return $Matches[1].Trim() }
+        $plain = ($raw -replace '\s', '')
+        if ($plain -match '^\d+\.\d+\.\d+') { return $plain }
+    }
+    $pkgs = @(Get-ChildItem $root -Recurse -Filter "*-full.nupkg" -ErrorAction SilentlyContinue)
+    foreach ($pkg in $pkgs) {
+        if ($pkg.Name -match '-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)-full\.nupkg$') {
+            return $Matches[1]
+        }
+    }
     Get-ChildItem $root -Recurse -File | Select-Object -ExpandProperty FullName | Write-Host
     throw "Installed version was not found under $root"
 }
