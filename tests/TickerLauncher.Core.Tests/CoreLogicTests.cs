@@ -241,6 +241,16 @@ public class CoreLogicTests
     }
 
     [Fact]
+    public void Log_file_lives_under_local_app_data()
+    {
+        var path = LogLocation.FilePath();
+        Assert.EndsWith(Path.Combine("TickerLauncher", "logs", "ticker-launcher.log"), path);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(local))
+            Assert.StartsWith(local, path);
+    }
+
+    [Fact]
     public void Log_rolls_when_the_file_grows()
     {
         var dir = Path.Combine(Path.GetTempPath(), "tl-log-" + Guid.NewGuid().ToString("N"));

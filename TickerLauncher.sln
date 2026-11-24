@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TickerLauncher.Core.Tests",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TickerLauncher.Ib.Tests", "tests\TickerLauncher.Ib.Tests\TickerLauncher.Ib.Tests.csproj", "{FACE4F5F-BEF6-47A5-974C-D4F1EAA5DCB8}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TickerLauncher.App.Tests", "tests\TickerLauncher.App.Tests\TickerLauncher.App.Tests.csproj", "{A41C14F4-0DBE-4AF5-8570-6C0421A39C43}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -52,6 +54,10 @@ Global
 		{FACE4F5F-BEF6-47A5-974C-D4F1EAA5DCB8}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{FACE4F5F-BEF6-47A5-974C-D4F1EAA5DCB8}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{FACE4F5F-BEF6-47A5-974C-D4F1EAA5DCB8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A41C14F4-0DBE-4AF5-8570-6C0421A39C43}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A41C14F4-0DBE-4AF5-8570-6C0421A39C43}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A41C14F4-0DBE-4AF5-8570-6C0421A39C43}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A41C14F4-0DBE-4AF5-8570-6C0421A39C43}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{85A4D526-E0BA-4860-A791-32027E71C912} = {C5A1A01D-4C17-411C-B45F-4C65A13F1689}
@@ -60,5 +66,6 @@ Global
 		{9065ED65-1C12-4414-8ADD-05F9B069B8B5} = {C5A1A01D-4C17-411C-B45F-4C65A13F1689}
 		{87EB3BB9-4CDD-49DD-9F98-F32BA3274ADE} = {7BB5BD11-4BEA-4F25-8DF6-26DC194D2FA3}
 		{FACE4F5F-BEF6-47A5-974C-D4F1EAA5DCB8} = {7BB5BD11-4BEA-4F25-8DF6-26DC194D2FA3}
+		{A41C14F4-0DBE-4AF5-8570-6C0421A39C43} = {7BB5BD11-4BEA-4F25-8DF6-26DC194D2FA3}
 	EndGlobalSection
 EndGlobal

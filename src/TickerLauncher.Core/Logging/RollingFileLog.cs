@@ -1,5 +1,18 @@
 namespace TickerLauncher.Core.Logging;
 
+public static class LogLocation
+{
+    public static string DirectoryPath()
+    {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(root))
+            root = Path.GetTempPath();
+        return Path.Combine(root, "TickerLauncher", "logs");
+    }
+
+    public static string FilePath() => Path.Combine(DirectoryPath(), "ticker-launcher.log");
+}
+
 public sealed class RollingFileLog : IDisposable
 {
     private readonly string _path;

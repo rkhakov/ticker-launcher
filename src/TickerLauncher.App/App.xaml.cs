@@ -2,6 +2,7 @@ using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using TickerLauncher.App.Native;
 using TickerLauncher.App.Theme;
 using TickerLauncher.App.Tray;
@@ -16,35 +17,107 @@ namespace TickerLauncher.App;
 
 public partial class App : System.Windows.Application
 {
+    public const string TrayCreatedLog = "tray created";
+
+    private const string MutexName = @"Local\TickerLauncher.SingleInstance";
+    private const string ActivateEventName = @"Local\TickerLauncher.Activate";
+
     private Mutex? _mutex;
+    private EventWaitHandle? _activate;
+    private volatile bool _stopping;
+    private volatile bool _activatePending;
+    private RollingFileLog? _log;
     private AppHost? _host;
     private GlobalHotkey? _hotkey;
     private HwndSource? _hotkeySource;
     private TrayController? _tray;
     private LauncherWindow? _launcher;
     private SettingsWindow? _settings;
+    private bool _smoke;
+
+    public App()
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            ReportFatal(args.ExceptionObject as Exception ?? new Exception(args.ExceptionObject?.ToString() ?? "unknown"), "AppDomain");
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            ReportFatal(args.Exception, "Task");
+            args.SetObserved();
+        };
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        if (!AcquireInstance())
-        {
-            Shutdown();
-            return;
-        }
-
+        _smoke = e.Args.Any(arg => string.Equals(arg, "--smoke-test", StringComparison.OrdinalIgnoreCase));
         DispatcherUnhandledException += (_, args) =>
         {
-            _host?.Log.Error(args.Exception.ToString());
+            ReportFatal(args.Exception, "Dispatcher");
             args.Handled = true;
         };
 
-        var directory = JsonSettingsStore.DefaultDirectory();
-        Directory.CreateDirectory(directory);
-        var store = new JsonSettingsStore(JsonSettingsStore.DefaultPath());
+        try
+        {
+            Start(e);
+        }
+        catch (Exception ex)
+        {
+            ReportFatal(ex, "Startup");
+            if (_smoke)
+                Shutdown(1);
+        }
+    }
+
+    private void Start(StartupEventArgs e)
+    {
+        Directory.CreateDirectory(LogLocation.DirectoryPath());
+        _log = new RollingFileLog(LogLocation.FilePath());
+        _log.Info("startup begin pid=" + Environment.ProcessId + (_smoke ? " smoke" : ""));
+
+        _activate = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+        if (!AcquireInstance())
+        {
+            _log.Info("second instance, signaling the first");
+            try
+            {
+                _activate.Set();
+            }
+            catch (Exception ex)
+            {
+                _log.Error("signal failed: " + ex.Message);
+            }
+
+            Shutdown(0);
+            return;
+        }
+
+        _log.Info("single instance");
+        var listener = new Thread(ListenForActivate)
+        {
+            IsBackground = true,
+            Name = "TickerLauncher.Activate"
+        };
+        listener.Start();
+
+        // Tray before hotkey, settings, and TWS. A failure later must not hide the icon.
+        System.Windows.Forms.Application.EnableVisualStyles();
+        _tray = new TrayController(OpenSettings, Reconnect, () => Shutdown(0));
+        _tray.SetState(TickerLauncher.Ib.LinkState.Disconnected);
+        _log.Info(TrayCreatedLog);
+        if (_smoke)
+        {
+            _log.Info("smoke test ok");
+            Shutdown(0);
+            return;
+        }
+
+        var settingsPath = JsonSettingsStore.DefaultPath();
+        var firstRun = !File.Exists(settingsPath);
+        var store = new JsonSettingsStore(settingsPath);
         var settings = store.Load();
-        var log = new RollingFileLog(Path.Combine(directory, "logs", "ticker-launcher.log"));
-        var history = new TickerHistory(settings.HistorySize, Path.Combine(directory, "history.json"));
+        _log.Info($"settings loaded group={settings.DisplayGroup} port={settings.Port} clientId={settings.ClientId} firstRun={firstRun}");
+
+        var history = new TickerHistory(settings.HistorySize, Path.Combine(JsonSettingsStore.DefaultDirectory(), "history.json"));
         var connection = new TwConnection(new TwConnectionOptions
         {
             Host = settings.Host,
@@ -53,60 +126,153 @@ public partial class App : System.Windows.Application
             DefaultGroup = settings.DisplayGroup
         });
 
-        _hotkeySource = new HwndSource(new HwndSourceParameters("TickerLauncherHotkey")
-        {
-            Width = 0,
-            Height = 0,
-            WindowStyle = 0
-        });
         _hotkey = new GlobalHotkey();
-        _hotkey.Attach(_hotkeySource);
-        _host = new AppHost(settings, store, history, log, connection, _hotkey);
-        ThemeManager.Apply(settings.Theme);
-        Autostart.Apply(settings.Autostart);
+        TryAttachHotkeyWindow();
+        _host = new AppHost(settings, store, history, _log, connection, _hotkey);
+        if (_activatePending)
+            Dispatcher.BeginInvoke(OpenSettings);
+        try
+        {
+            ThemeManager.Apply(settings.Theme);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("theme: " + ex);
+        }
 
-        _launcher = new LauncherWindow(_host);
+        try
+        {
+            Autostart.Apply(settings.Autostart);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("autostart: " + ex);
+        }
+
+        try
+        {
+            _launcher = new LauncherWindow(_host);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("launcher window: " + ex);
+        }
+
         _hotkey.Pressed += () =>
         {
             var previous = NativeWin.GetForegroundWindow();
-            Dispatcher.BeginInvoke(() => _launcher.Open(previous));
+            Dispatcher.BeginInvoke(() => _launcher?.Open(previous));
         };
 
         var hotkeyError = "";
-        if (HotkeyParser.TryParse(settings.Hotkey, out var chord, out _) && !_hotkey.TryApply(chord, out hotkeyError))
-            log.Error("hotkey: " + hotkeyError);
+        try
+        {
+            if (!HotkeyParser.TryParse(settings.Hotkey, out var chord, out _))
+                hotkeyError = "Горячая клавиша в настройках не распознана";
+            else if (!_hotkey.TryApply(chord, out hotkeyError))
+                _log.Error("hotkey: " + hotkeyError);
+            else
+                _log.Info("hotkey " + settings.Hotkey);
+        }
+        catch (Exception ex)
+        {
+            hotkeyError = "Не удалось зарегистрировать горячую клавишу";
+            _log.Error("hotkey: " + ex);
+        }
 
         connection.StateChanged += state =>
         {
             Dispatcher.BeginInvoke(() => _tray?.SetState(state));
-            log.Info("link " + state);
+            _log.Info("link " + state);
         };
-
-        _tray = new TrayController(OpenSettings, () => connection.ReconnectNow(), Shutdown);
-        _tray.SetState(connection.State);
         connection.Start();
-        log.Info("started");
-        if (!string.IsNullOrEmpty(hotkeyError))
-            _tray.Balloon(hotkeyError);
+        _log.Info("connection loop started");
+
+        var showSettings = firstRun || !string.IsNullOrEmpty(hotkeyError);
+        var balloon = hotkeyError;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!string.IsNullOrEmpty(balloon))
+                _tray?.Balloon(balloon + " Откройте настройки и задайте другое сочетание.");
+            if (showSettings)
+                OpenSettings();
+        }), DispatcherPriority.ApplicationIdle);
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _stopping = true;
+        try
+        {
+            _activate?.Set();
+        }
+        catch (Exception)
+        {
+        }
+
         _tray?.Dispose();
         _hotkey?.Dispose();
-        if (_host != null)
-            _host.Connection.StopAsync().GetAwaiter().GetResult();
-        _host?.Log.Dispose();
+        try
+        {
+            _host?.Connection.StopAsync().Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (Exception)
+        {
+        }
+
+        _log?.Info("exit");
+        _log?.Dispose();
         _mutex?.Dispose();
         base.OnExit(e);
     }
 
-    private bool AcquireInstance()
+    private void TryAttachHotkeyWindow()
     {
-        const string name = @"Local\TickerLauncher.SingleInstance";
         try
         {
-            _mutex = new Mutex(true, name, out var created);
+            _hotkeySource = new HwndSource(new HwndSourceParameters("TickerLauncherHotkey")
+            {
+                Width = 1,
+                Height = 1,
+                WindowStyle = unchecked((int)0x80000000) // WS_POPUP, not a taskbar window
+            });
+            _hotkey!.Attach(_hotkeySource);
+            _log?.Info("hotkey window ready");
+        }
+        catch (Exception ex)
+        {
+            _log?.Error("hotkey window: " + ex);
+        }
+    }
+
+    private void ListenForActivate()
+    {
+        var handle = _activate;
+        if (handle == null)
+            return;
+
+        try
+        {
+            while (handle.WaitOne())
+            {
+                if (_stopping)
+                    return;
+                _activatePending = true;
+                _log?.Info("activate requested");
+                Dispatcher.BeginInvoke(OpenSettings);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log?.Error("activate listener: " + ex.Message);
+        }
+    }
+
+    private bool AcquireInstance()
+    {
+        try
+        {
+            _mutex = new Mutex(true, MutexName, out var created);
             if (created)
                 return true;
             _mutex.Dispose();
@@ -115,23 +281,83 @@ public partial class App : System.Windows.Application
         }
         catch (AbandonedMutexException)
         {
+            _log?.Info("mutex abandoned, taking ownership");
             return true;
         }
     }
 
+    private void Reconnect()
+    {
+        _log?.Info("reconnect requested");
+        _host?.Connection.ReconnectNow();
+    }
+
     private void OpenSettings()
     {
-        if (_host == null)
-            return;
-        if (_settings == null || !_settings.IsLoaded)
+        if (!Dispatcher.CheckAccess())
         {
-            _settings = new SettingsWindow(_host);
-            _settings.Closed += (_, _) => _settings = null;
-            _settings.Show();
+            Dispatcher.BeginInvoke(OpenSettings);
             return;
         }
 
-        _settings.LoadFrom(_host.Settings);
-        _settings.Activate();
+        if (_host == null)
+            return;
+        _activatePending = false;
+
+        try
+        {
+            if (_settings == null)
+            {
+                _settings = new SettingsWindow(_host);
+                _settings.Closed += (_, _) => _settings = null;
+                _settings.Show();
+                _settings.Activate();
+                _log?.Info("settings shown");
+                return;
+            }
+
+            _settings.LoadFrom(_host.Settings);
+            if (!_settings.IsVisible)
+                _settings.Show();
+            _settings.Activate();
+            _log?.Info("settings activated");
+        }
+        catch (Exception ex)
+        {
+            _log?.Error("settings: " + ex);
+            _tray?.Balloon("Не удалось открыть настройки. См. журнал.");
+        }
+    }
+
+    private void ReportFatal(Exception exception, string source)
+    {
+        try
+        {
+            _log?.Error(source + " " + exception);
+            if (_log == null)
+            {
+                Directory.CreateDirectory(LogLocation.DirectoryPath());
+                File.AppendAllText(LogLocation.FilePath(),
+                    $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff} ERROR {source} {exception}{Environment.NewLine}");
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        if (_smoke)
+            return;
+
+        try
+        {
+            var text = source + ": " + exception.Message + Environment.NewLine + LogLocation.FilePath();
+            if (Dispatcher.CheckAccess())
+                System.Windows.MessageBox.Show(text, "Ticker Launcher", MessageBoxButton.OK, MessageBoxImage.Error);
+            else
+                Dispatcher.BeginInvoke(() => System.Windows.MessageBox.Show(text, "Ticker Launcher", MessageBoxButton.OK, MessageBoxImage.Error));
+        }
+        catch (Exception)
+        {
+        }
     }
 }

@@ -33,6 +33,28 @@ jobs:
           -p:EnableCompressionInSingleFile=true
           --output ${{ github.workspace }}/publish
 
+      - name: Smoke test exe
+        shell: pwsh
+        run: |
+          Get-Process TickerLauncher -ErrorAction SilentlyContinue | Stop-Process -Force
+          $log = Join-Path $env:LOCALAPPDATA "TickerLauncher\logs\ticker-launcher.log"
+          if (Test-Path $log) { Remove-Item $log -Force }
+          $exe = Join-Path "${{ github.workspace }}" "publish\TickerLauncher.exe"
+          $process = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru
+          if (-not $process.WaitForExit(20000)) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+            if (Test-Path $log) { Get-Content $log -Raw | Write-Host }
+            throw "TickerLauncher --smoke-test did not exit within 20 seconds"
+          }
+          if ($process.ExitCode -ne 0) {
+            if (Test-Path $log) { Get-Content $log -Raw | Write-Host }
+            throw "TickerLauncher --smoke-test exited with $($process.ExitCode)"
+          }
+          if (-not (Test-Path $log)) { throw "Log was not created at $log" }
+          $text = Get-Content $log -Raw
+          Write-Host $text
+          if ($text -notmatch "tray created") { throw "Log does not contain 'tray created'" }
+
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:
