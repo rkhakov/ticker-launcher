@@ -1,13 +1,12 @@
 namespace TickerLauncher.Core.Updates;
 
 /// <summary>
-/// Where the installed app looks for Velopack releases. The default is a public
-/// binaries repository because the source repository is private and anonymous
-/// GitHub update checks against it fail. A token is never part of the feed URL.
+/// Where the installed app looks for Velopack releases. The default is this
+/// private repository. A token is never part of the feed URL and is not logged.
 /// </summary>
 public static class UpdateFeed
 {
-    public const string DefaultRepoUrl = "https://github.com/rkhakov/ticker-launcher-releases";
+    public const string DefaultRepoUrl = "https://github.com/rkhakov/ticker-launcher";
 
     public static readonly TimeSpan CheckInterval = TimeSpan.FromHours(4);
 
@@ -48,9 +47,27 @@ public static class UpdateFeed
         if (string.IsNullOrWhiteSpace(token))
             return null;
         var trimmed = token.Trim();
-        if (trimmed.Length is 0 or > 500)
+        if (trimmed.Length is < 8 or > 400 || trimmed.Any(char.IsWhiteSpace))
             return null;
         return trimmed;
+    }
+
+    public static string NormalizeProtected(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored))
+            return "";
+        var trimmed = stored.Trim();
+        if (trimmed.Length is < 16 or > 8000)
+            return "";
+        try
+        {
+            _ = Convert.FromBase64String(trimmed);
+            return trimmed;
+        }
+        catch (FormatException)
+        {
+            return "";
+        }
     }
 
     public static string RestartPrompt(string version) => $"Доступна версия {version} — перезапустить?";

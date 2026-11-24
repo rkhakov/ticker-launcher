@@ -30,7 +30,8 @@ public static class SettingsValidator
         normalized.UpdateUrl = string.IsNullOrWhiteSpace(source.UpdateUrl) ? "" : source.UpdateUrl.Trim().TrimEnd('/');
         if (!UpdateFeed.IsAcceptableFeed(normalized.UpdateUrl))
             normalized.UpdateUrl = "";
-        normalized.UpdateToken = UpdateFeed.NormalizeToken(source.UpdateToken) ?? "";
+        normalized.UpdateToken = UpdateFeed.NormalizeToken(source.UpdateToken);
+        normalized.UpdateTokenProtected = UpdateFeed.NormalizeProtected(source.UpdateTokenProtected);
 
         if (!Hotkey.HotkeyParser.TryParse(normalized.Hotkey, out var chord, out _))
             normalized.Hotkey = "Ctrl+Space";

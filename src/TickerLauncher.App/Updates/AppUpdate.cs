@@ -24,6 +24,7 @@ public sealed class AppUpdate : IDisposable
     private string? _token;
     private string _feed = UpdateFeed.DefaultRepoUrl;
     private int _notInstalledLogged;
+    private int _noTokenLogged;
 
     public AppUpdate(RollingFileLog log) => _log = log;
 
@@ -33,11 +34,11 @@ public sealed class AppUpdate : IDisposable
 
     public event Action<string>? Note;
 
-    public void Configure(AppSettings settings)
+    public void Configure(AppSettings settings, string? token)
     {
         _feed = UpdateFeed.Resolve(settings.UpdateUrl, Environment.GetEnvironmentVariable("TICKERLAUNCHER_UPDATE_URL"));
         _token = UpdateFeed.NormalizeToken(Environment.GetEnvironmentVariable("TICKERLAUNCHER_UPDATE_TOKEN"))
-            ?? UpdateFeed.NormalizeToken(settings.UpdateToken);
+            ?? UpdateFeed.NormalizeToken(token);
         ReplaceManager();
     }
 
@@ -125,7 +126,9 @@ public sealed class AppUpdate : IDisposable
             if (manager == null)
             {
                 if (userInitiated)
-                    Note?.Invoke("Канал обновлений не настроен.");
+                    Note?.Invoke(string.IsNullOrEmpty(_token)
+                        ? GitHubFeed.Describe(FeedAccess.NoToken)
+                        : "Канал обновлений не настроен.");
                 return;
             }
 
@@ -172,6 +175,15 @@ public sealed class AppUpdate : IDisposable
     {
         _pending = null;
         PendingVersion = null;
+        if (UpdateFeed.IsGitHubRepository(_feed) && string.IsNullOrEmpty(_token))
+        {
+            _manager = null;
+            if (Interlocked.Exchange(ref _noTokenLogged, 1) == 0)
+                _log.Info("updates skipped: no token");
+            return;
+        }
+
+        _noTokenLogged = 0;
         try
         {
             _manager = CreateManager(_feed, _token);

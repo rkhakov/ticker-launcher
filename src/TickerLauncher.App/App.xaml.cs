@@ -129,6 +129,8 @@ public partial class App : System.Windows.Application
         var firstRun = !File.Exists(settingsPath);
         var store = new JsonSettingsStore(settingsPath);
         var settings = store.Load();
+        if (TokenVault.AbsorbLegacy(settings))
+            store.Save(settings);
         _log.Info($"settings loaded group={settings.DisplayGroup} port={settings.Port} clientId={settings.ClientId} firstRun={firstRun}");
 
         var history = new TickerHistory(settings.HistorySize, Path.Combine(JsonSettingsStore.DefaultDirectory(), "history.json"));
@@ -145,7 +147,7 @@ public partial class App : System.Windows.Application
         _host = new AppHost(settings, store, history, _log, connection, _hotkey);
         _host.Toast += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message));
         _host.UpdateCheckRequested += CheckUpdates;
-        _host.SettingsChanged += saved => _updates?.Configure(saved);
+        _host.SettingsChanged += saved => _updates?.Configure(saved, TokenVault.Unprotect(saved.UpdateTokenProtected));
         connection.ApiTrace += line => _log.Info(line);
         if (_activatePending)
             Dispatcher.BeginInvoke(OpenSettings);
@@ -251,7 +253,7 @@ public partial class App : System.Windows.Application
         if (!_smoke)
         {
             _updates = new AppUpdate(_log);
-            _updates.Configure(settings);
+            _updates.Configure(settings, TokenVault.Unprotect(settings.UpdateTokenProtected));
             _updates.Ready += version => Dispatcher.BeginInvoke(() => OnUpdateReady(version));
             _updates.Note += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message, info: true));
             _updates.Start();

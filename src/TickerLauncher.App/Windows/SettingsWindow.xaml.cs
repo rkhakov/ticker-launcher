@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Input;
 using TickerLauncher.App.Theme;
+using TickerLauncher.App.Updates;
 using TickerLauncher.Core.Hotkey;
+using TickerLauncher.Core.Updates;
 using TickerLauncher.Core.Settings;
 using TickerLauncher.Core.Text;
 using TickerLauncher.Core.Theme;
@@ -107,8 +109,9 @@ public partial class SettingsWindow : Window
         ThemeBox.SelectedIndex = string.Equals(settings.Theme, "light", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         AutostartBox.IsChecked = settings.Autostart;
         UpdateUrlBox.Text = settings.UpdateUrl;
-        UpdateTokenBox.Password = settings.UpdateToken;
+        UpdateTokenBox.Password = "";
         VersionLine.Text = "Версия " + AppVersion.Display;
+        RefreshTokenHint();
         Message.Text = "";
         RefreshGroups();
         RefreshStatus();
@@ -123,7 +126,17 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        var hotkeyError = _host.Apply(settings);
+        var typed = UpdateTokenBox.Password;
+        if (!string.IsNullOrWhiteSpace(typed) && UpdateFeed.NormalizeToken(typed) == null)
+        {
+            Message.Foreground = BrushOf("Danger");
+            Message.Text = "Токен не похож на ключ GitHub.";
+            return;
+        }
+
+        var hotkeyError = _host.Apply(settings, string.IsNullOrWhiteSpace(typed) ? null : typed);
+        UpdateTokenBox.Password = "";
+        RefreshTokenHint();
         ThemeManager.Apply(settings.Theme);
         RefreshGroups();
         Message.Foreground = BrushOf("Text");
@@ -155,6 +168,51 @@ public partial class SettingsWindow : Window
     }
 
     private void OnCheckUpdates(object sender, RoutedEventArgs e) => _host.RequestUpdateCheck();
+
+    private async void OnProbeFeed(object sender, RoutedEventArgs e)
+    {
+        ProbeButton.IsEnabled = false;
+        Message.Foreground = BrushOf("Text");
+        Message.Text = "Проверяю доступ к релизам…";
+        try
+        {
+            var typed = UpdateTokenBox.Password;
+            var token = string.IsNullOrWhiteSpace(typed)
+                ? TokenVault.Unprotect(_host.Settings.UpdateTokenProtected)
+                : typed;
+            var url = UpdateFeed.Resolve(UpdateUrlBox.Text, null);
+            var access = await GitHubFeed.ProbeAsync(url, token);
+            Message.Foreground = access is FeedAccess.Ready or FeedAccess.NoReleases ? BrushOf("Ok") : BrushOf("Danger");
+            Message.Text = GitHubFeed.Describe(access);
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("feed probe: " + UpdateFeed.Redact(ex.Message, UpdateTokenBox.Password));
+            Message.Foreground = BrushOf("Danger");
+            Message.Text = GitHubFeed.Describe(FeedAccess.Unreachable);
+        }
+        finally
+        {
+            ProbeButton.IsEnabled = true;
+        }
+    }
+
+    private void OnClearToken(object sender, RoutedEventArgs e)
+    {
+        UpdateTokenBox.Password = "";
+        var copy = _host.Settings.Clone();
+        _host.Apply(copy, "");
+        RefreshTokenHint();
+        Message.Foreground = BrushOf("Text");
+        Message.Text = "Токен удалён. Проверки обновлений остановлены.";
+    }
+
+    private void RefreshTokenHint()
+    {
+        TokenHint.Text = string.IsNullOrEmpty(_host.Settings.UpdateTokenProtected)
+            ? "Без токена обновления не проверяются. Токен хранится зашифрованным для текущего пользователя Windows и в журнал не пишется."
+            : "Токен сохранён. Поле выше его не показывает. Новый ключ заменит сохранённый после «Сохранить».";
+    }
 
     private void OnCaptureHotkey(object sender, RoutedEventArgs e)
     {
@@ -241,7 +299,6 @@ public partial class SettingsWindow : Window
         settings.Theme = ThemeBox.SelectedIndex == 1 ? "light" : "dark";
         settings.Autostart = AutostartBox.IsChecked == true;
         settings.UpdateUrl = UpdateUrlBox.Text.Trim();
-        settings.UpdateToken = UpdateTokenBox.Password;
 
         var problems = SettingsValidator.Problems(settings);
         if (problems.Count > 0)

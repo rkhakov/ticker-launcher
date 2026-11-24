@@ -46,16 +46,15 @@ if ($canSign) {
     Write-Host "Signing secrets are absent. Packaging unsigned. SmartScreen will warn until a certificate is configured."
 }
 
-$publicRepo = "https://github.com/rkhakov/ticker-launcher-releases"
-if ($env:GITHUB_REF -like "refs/tags/v*" -and -not [string]::IsNullOrWhiteSpace($env:RELEASES_TOKEN)) {
-    $env:VPK_TOKEN = $env:RELEASES_TOKEN
-    Write-Host "Downloading the previous public release so a delta can be built."
-    & $vpk download github --repoUrl $publicRepo --outputDir $releases
+$repoUrl = "https://github.com/rkhakov/ticker-launcher"
+if ($env:GITHUB_REF -like "refs/tags/v*") {
+    if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN)) { throw "GITHUB_TOKEN is missing." }
+    $env:VPK_TOKEN = $env:GITHUB_TOKEN
+    Write-Host "Downloading the previous private release so a delta can be built."
+    & $vpk download github --repoUrl $repoUrl --outputDir $releases
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "No previous public release (the releases repo may not exist yet). Packing a full package only."
+        Write-Host "No previous release yet. Packing a full package only."
     }
-} elseif ($env:GITHUB_REF -like "refs/tags/v*") {
-    Write-Host "RELEASES_TOKEN is absent. Skipping the public-repo download. A full package will still be built."
 }
 
 $pack = @(
@@ -193,20 +192,18 @@ if ($updateText -match " ERROR ") { throw "update log contains an exception" }
 if (Test-Path $signFile) { Remove-Item $signFile -Force }
 
 if ($env:GITHUB_REF -like "refs/tags/v*") {
-    if ([string]::IsNullOrWhiteSpace($env:RELEASES_TOKEN)) {
-        Write-Host "RELEASES_TOKEN is absent. Skipping upload to rkhakov/ticker-launcher-releases. The private repository cannot be the anonymous update source."
-    } else {
-        $env:VPK_TOKEN = $env:RELEASES_TOKEN
-        Write-Host "Publishing the release to the public binaries repository."
-        Invoke-Vpk @(
-            "--yes", "--skip-updates", "upload", "github",
-            "--outputDir", $releases,
-            "--repoUrl", $publicRepo,
-            "--publish",
-            "--tag", "v$version",
-            "--releaseName", "Ticker Launcher $version"
-        )
-    }
+    if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN)) { throw "GITHUB_TOKEN is missing." }
+    $env:VPK_TOKEN = $env:GITHUB_TOKEN
+    Write-Host "Publishing the release to the private repository."
+    Invoke-Vpk @(
+        "--yes", "--skip-updates", "upload", "github",
+        "--outputDir", $releases,
+        "--repoUrl", $repoUrl,
+        "--publish",
+        "--merge",
+        "--tag", "v$version",
+        "--releaseName", "Ticker Launcher $version"
+    )
 }
 
 Write-Host "Velopack pack, install, and update check finished."

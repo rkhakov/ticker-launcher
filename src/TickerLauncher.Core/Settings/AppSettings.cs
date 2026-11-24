@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace TickerLauncher.Core.Settings;
 
 public sealed class AppSettings
@@ -18,13 +20,15 @@ public sealed class AppSettings
 
     public string Theme { get; set; } = "dark";
 
-    /// <summary>
-    /// Empty means the public releases repository. A personal access token for a
-    /// private feed lives only in this file on the machine, never in the exe.
-    /// </summary>
+    /// <summary>Empty means the private repository https://github.com/rkhakov/ticker-launcher.</summary>
     public string UpdateUrl { get; set; } = "";
 
-    public string UpdateToken { get; set; } = "";
+    /// <summary>DPAPI blob, base64. Never a plaintext token.</summary>
+    public string UpdateTokenProtected { get; set; } = "";
+
+    /// <summary>Legacy plaintext from an older build. Migrated once, then omitted.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpdateToken { get; set; }
 
     public AppSettings Clone() => new()
     {
@@ -37,6 +41,7 @@ public sealed class AppSettings
         HistorySize = HistorySize,
         Theme = Theme,
         UpdateUrl = UpdateUrl,
+        UpdateTokenProtected = UpdateTokenProtected,
         UpdateToken = UpdateToken
     };
 }

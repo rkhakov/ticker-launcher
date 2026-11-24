@@ -1,4 +1,6 @@
 using TickerLauncher.App.Native;
+using TickerLauncher.App.Updates;
+using TickerLauncher.Core.Updates;
 using TickerLauncher.App.Theme;
 using TickerLauncher.Core.History;
 using TickerLauncher.Core.Hotkey;
@@ -62,8 +64,15 @@ public sealed class AppHost
         return result;
     }
 
-    public string Apply(AppSettings settings)
+    public string Apply(AppSettings settings, string? tokenChange = null)
     {
+        if (tokenChange != null)
+        {
+            var fresh = UpdateFeed.NormalizeToken(tokenChange);
+            settings.UpdateTokenProtected = fresh == null ? "" : TokenVault.Protect(fresh);
+        }
+
+        settings.UpdateToken = null;
         var normalized = SettingsValidator.Normalize(settings);
         Store.Save(normalized);
         History.SetCapacity(normalized.HistorySize);

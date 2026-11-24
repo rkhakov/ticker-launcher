@@ -156,9 +156,14 @@
               <TextBlock x:Name="VersionLine" Foreground="{DynamicResource Text}" FontSize="15" Margin="0,0,0,8"/>
               <TextBlock Text="Канал обновлений" Style="{DynamicResource FieldLabel}"/>
               <TextBox x:Name="UpdateUrlBox" Margin="0,0,0,4"/>
-              <TextBlock Text="Пусто — публичный репозиторий с установщиками. Токен нужен только для приватного канала и остаётся в settings.json на этом компьютере." Style="{DynamicResource Hint}" TextWrapping="Wrap"/>
-              <TextBlock Text="Токен (необязательно)" Style="{DynamicResource FieldLabel}"/>
-              <PasswordBox x:Name="UpdateTokenBox" Margin="0,0,0,12"/>
+              <TextBlock Text="Пусто — приватный репозиторий rkhakov/ticker-launcher. Сборки наружу не публикуются." Style="{DynamicResource Hint}" TextWrapping="Wrap"/>
+              <TextBlock Text="Токен GitHub" Style="{DynamicResource FieldLabel}"/>
+              <PasswordBox x:Name="UpdateTokenBox" Margin="0,0,0,8"/>
+              <TextBlock x:Name="TokenHint" Style="{DynamicResource Hint}" TextWrapping="Wrap"/>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <Button x:Name="ProbeButton" Content="Проверить" Style="{DynamicResource SecondaryButton}" Click="OnProbeFeed" Margin="0,0,8,0"/>
+                <Button Content="Удалить токен" Style="{DynamicResource SecondaryButton}" Click="OnClearToken"/>
+              </StackPanel>
               <Button x:Name="UpdateButton" Content="Проверить обновления" Style="{DynamicResource SecondaryButton}" HorizontalAlignment="Left" Click="OnCheckUpdates"/>
             </StackPanel>
           </Border>
