@@ -66,6 +66,7 @@ $pack = @(
     "--mainExe", "TickerLauncher.exe",
     "--packTitle", "Ticker Launcher",
     "--packAuthors", "Ruslan Khakov",
+    "--runtime", "win-x64",
     "--shortcuts", "StartMenuRoot",
     "--instLocation", "PerUser",
     "--noPortable",
@@ -80,8 +81,7 @@ if (-not (Test-Path (Join-Path $releases "releases.win.json"))) { throw "release
 
 function Install-And-Smoke([string]$setupPath, [string]$destination, [string]$label) {
     if (Test-Path $destination) { Remove-Item $destination -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $destination | Out-Null
-    $log = Join-Path $destination "setup.log"
+    $log = Join-Path $env:TEMP ("tl-setup-" + [guid]::NewGuid().ToString("N") + ".log")
     $process = Start-Process -FilePath $setupPath -ArgumentList @("--silent", "--installto", $destination, "--log", $log) -PassThru -Wait
     if ($process.ExitCode -ne 0) {
         if (Test-Path $log) { Get-Content $log -Raw | Write-Host }
@@ -144,6 +144,7 @@ Invoke-Vpk @(
     "--mainExe", "TickerLauncher.exe",
     "--packTitle", "Ticker Launcher",
     "--packAuthors", "Ruslan Khakov",
+    "--runtime", "win-x64",
     "--shortcuts", "None",
     "--instLocation", "PerUser",
     "--noPortable",
@@ -159,6 +160,7 @@ Invoke-Vpk @(
     "--mainExe", "TickerLauncher.exe",
     "--packTitle", "Ticker Launcher",
     "--packAuthors", "Ruslan Khakov",
+    "--runtime", "win-x64",
     "--shortcuts", "None",
     "--instLocation", "PerUser",
     "--noPortable",
