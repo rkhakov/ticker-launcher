@@ -92,6 +92,7 @@ public partial class App : System.Windows.Application
         Directory.CreateDirectory(LogLocation.DirectoryPath());
         _log = new RollingFileLog(LogLocation.FilePath());
         _log.Info("startup begin pid=" + Environment.ProcessId + (_smoke ? " smoke" : ""));
+        _log.Info("version " + AppVersion.Display);
 
         _activate = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
         if (!AcquireInstance())

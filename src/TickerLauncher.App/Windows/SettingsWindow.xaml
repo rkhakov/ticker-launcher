@@ -65,7 +65,7 @@
           <Border Style="{DynamicResource SectionCard}">
             <StackPanel>
               <TextBlock Text="Группа TWS" Style="{DynamicResource SectionTitle}"/>
-              <TextBlock Text="Цвет как у цепочки в заголовке окна. Смените тикер в BookTrader — ниже появится номер группы." Style="{DynamicResource Hint}" TextWrapping="Wrap"/>
+              <TextBlock Text="Цвет как у цепочки в заголовке окна TWS. Смените тикер в одном из связанных окон — ниже появится номер группы." Style="{DynamicResource Hint}" TextWrapping="Wrap"/>
               <TextBlock Text="Группа по умолчанию" Style="{DynamicResource FieldLabel}"/>
               <ItemsControl x:Name="GroupPicker" Margin="0,0,0,12">
                 <ItemsControl.ItemsPanel>

@@ -32,17 +32,29 @@ jobs:
           path: ui-screenshots/
           if-no-files-found: error
 
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $version = $env:GITHUB_REF.Substring("refs/tags/v".Length)
+          } else {
+            $version = "1.0.0-ci.$env:GITHUB_RUN_NUMBER"
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Bad version $version" }
+          "PACK_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8NoBOM
+          Write-Host "PACK_VERSION=$version"
+
       - name: Publish self-contained app
         shell: pwsh
         run: |
-          $version = "1.0.0"
-          if ($env:GITHUB_REF -like "refs/tags/v*") { $version = $env:GITHUB_REF.Substring("refs/tags/v".Length) }
+          $version = $env:PACK_VERSION
           dotnet publish src/TickerLauncher.App/TickerLauncher.App.csproj `
             --configuration Release `
             --runtime win-x64 `
             --self-contained true `
             -p:Version=$version `
             -p:InformationalVersion=$version `
+            -p:IncludeSourceRevisionInInformationalVersion=false `
             --output "${{ github.workspace }}/publish"
 
       - name: Smoke test published app
@@ -68,6 +80,8 @@ jobs:
           if ($text -notmatch "tray created") { throw "Log does not contain 'tray created'" }
           if ($text -notmatch "popup shown") { throw "Log does not contain 'popup shown'" }
           if ($text -notmatch "exe icon embedded=True") { throw "Log does not confirm the embedded exe icon" }
+          $versionPattern = [regex]::Escape("version $env:PACK_VERSION")
+          if ($text -notmatch $versionPattern) { throw "Log does not contain version $env:PACK_VERSION" }
           if ($text -match " ERROR ") { throw "Log contains an exception" }
 
       - name: Pack, install, and simulate an update

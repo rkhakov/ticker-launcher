@@ -8,12 +8,16 @@ $releases = Join-Path $repoRoot "releases"
 $tools = Join-Path $repoRoot ".tools"
 New-Item -ItemType Directory -Force -Path $releases | Out-Null
 
-$version = "1.0.0"
-if ($env:GITHUB_REF -like "refs/tags/v*") {
+if (-not [string]::IsNullOrWhiteSpace($env:PACK_VERSION)) {
+    $version = $env:PACK_VERSION.Trim()
+} elseif ($env:GITHUB_REF -like "refs/tags/v*") {
     $version = $env:GITHUB_REF.Substring("refs/tags/v".Length)
+} else {
+    $run = if ([string]::IsNullOrWhiteSpace($env:GITHUB_RUN_NUMBER)) { "0" } else { $env:GITHUB_RUN_NUMBER }
+    $version = "1.0.0-ci.$run"
 }
-if ($version -notmatch '^\d+\.\d+\.\d+$') {
-    throw "Pack version must be major.minor.patch. Got '$version'."
+if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+    throw "Pack version must be SemVer2. Got '$version'."
 }
 Write-Host "Pack version $version"
 $icon = Join-Path $repoRoot "assets\app.ico"
@@ -118,6 +122,94 @@ function Install-And-Smoke([string]$setupPath, [string]$destination, [string]$la
 }
 
 Install-And-Smoke $setup.FullName (Join-Path $env:TEMP "tl-shipping") "shipping" | Out-Null
+$shipLog = Join-Path $env:LOCALAPPDATA "TickerLauncher\logs\ticker-launcher.log"
+$shipText = Get-Content $shipLog -Raw
+if ($shipText -notmatch [regex]::Escape("version $version")) {
+    throw "Installed app did not log version $version"
+}
+
+function Uninstall-App([string]$root) {
+    Get-Process TickerLauncher, Update -ErrorAction SilentlyContinue | Stop-Process -Force
+    $updater = Get-ChildItem $root -Recurse -Filter "Update.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($updater) {
+        & $updater.FullName --uninstall
+        Write-Host "Uninstall exit $LASTEXITCODE"
+    }
+    if (Test-Path $root) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Read-InstalledVersion([string]$root) {
+    $sq = Get-ChildItem $root -Recurse -Filter "sq.version" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($sq) { return (Get-Content $sq.FullName -Raw).Trim() }
+    $pkg = Get-ChildItem $root -Recurse -Filter "*-full.nupkg" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($pkg -and $pkg.Name -match '-(.+)-full\.nupkg$') { return $Matches[1] }
+    Get-ChildItem $root -Recurse -File | Select-Object -ExpandProperty FullName | Write-Host
+    throw "Installed version was not found under $root"
+}
+
+function Install-Over([string]$setupPath, [string]$destination) {
+    Get-Process TickerLauncher, Update -ErrorAction SilentlyContinue | Stop-Process -Force
+    $log = Join-Path $env:TEMP ("tl-setup-" + [guid]::NewGuid().ToString("N") + ".log")
+    $process = Start-Process -FilePath $setupPath -ArgumentList @("--silent", "--installto", $destination, "--log", $log) -PassThru -Wait
+    if (Test-Path $log) { Get-Content $log -Raw | Write-Host }
+    if ($process.ExitCode -ne 0) { throw "Setup exited $($process.ExitCode): $setupPath" }
+    return $log
+}
+
+# Velopack Setup offers Repair when the package version equals the installed one,
+# and an update when the package version is newer (SemVer). 1.0.0-ci.2 > 1.0.0-ci.1.
+Uninstall-App (Join-Path $env:TEMP "tl-shipping")
+$upgradeRoot = Join-Path $env:TEMP "tl-upgrade"
+$fromOut = Join-Path $repoRoot "upgrade-from"
+$toOut = Join-Path $repoRoot "upgrade-to"
+foreach ($dir in @($upgradeRoot, $fromOut, $toOut)) {
+    if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+}
+Invoke-Vpk @(
+    "--yes", "--skip-updates", "pack",
+    "--packId", "TickerLauncherApp",
+    "--packVersion", "1.0.0-ci.1",
+    "--packDir", $publish,
+    "--mainExe", "TickerLauncher.exe",
+    "--packTitle", "Ticker Launcher",
+    "--packAuthors", "Ruslan Khakov",
+    "--icon", $icon,
+    "--runtime", "win-x64",
+    "--shortcuts", "None",
+    "--instLocation", "PerUser",
+    "--noPortable",
+    "--outputDir", $fromOut
+)
+$setupFrom = Get-ChildItem $fromOut -Filter "*-Setup.exe" | Select-Object -First 1
+Install-Over $setupFrom.FullName $upgradeRoot | Out-Null
+$before = Read-InstalledVersion $upgradeRoot
+if ($before -ne "1.0.0-ci.1") { throw "First install is $before, expected 1.0.0-ci.1" }
+Invoke-Vpk @(
+    "--yes", "--skip-updates", "pack",
+    "--packId", "TickerLauncherApp",
+    "--packVersion", "1.0.0-ci.2",
+    "--packDir", $publish,
+    "--mainExe", "TickerLauncher.exe",
+    "--packTitle", "Ticker Launcher",
+    "--packAuthors", "Ruslan Khakov",
+    "--icon", $icon,
+    "--runtime", "win-x64",
+    "--shortcuts", "None",
+    "--instLocation", "PerUser",
+    "--noPortable",
+    "--outputDir", $toOut
+)
+$setupTo = Get-ChildItem $toOut -Filter "*-Setup.exe" | Select-Object -First 1
+$upgradeLog = Install-Over $setupTo.FullName $upgradeRoot
+$after = Read-InstalledVersion $upgradeRoot
+if ($after -eq $before) { throw "Setup left the installed version at $before" }
+if ($after -ne "1.0.0-ci.2") { throw "Upgrade installed $after, expected 1.0.0-ci.2" }
+$upgradeText = Get-Content $upgradeLog -Raw
+if ($upgradeText -match '(?i)\brepair\b' -and $upgradeText -notmatch '(?i)updat') {
+    throw "Setup treated 1.0.0-ci.2 over 1.0.0-ci.1 as a repair"
+}
+Write-Host "Setup upgraded $before -> $after"
+Uninstall-App $upgradeRoot
 
 $labPublish = Join-Path $repoRoot "publish-lab"
 $labNext = Join-Path $repoRoot "publish-next"
@@ -128,17 +220,6 @@ if (Test-Path $labFeed) { Remove-Item $labFeed -Recurse -Force }
 Copy-Item $publish $labPublish -Recurse
 Copy-Item $publish $labNext -Recurse
 Set-Content -Path (Join-Path $labNext "update-marker.txt") -Value "1.0.1"
-function Uninstall-App([string]$root) {
-    Get-Process TickerLauncher -ErrorAction SilentlyContinue | Stop-Process -Force
-    $updater = Get-ChildItem $root -Recurse -Filter "Update.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($updater) {
-        & $updater.FullName --uninstall
-        Write-Host "Uninstall exit $LASTEXITCODE"
-    }
-    if (Test-Path $root) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
-}
-
-Uninstall-App (Join-Path $env:TEMP "tl-shipping")
 Invoke-Vpk @(
     "--yes", "--skip-updates", "pack",
     "--packId", "TickerLauncherApp",
