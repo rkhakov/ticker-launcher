@@ -127,7 +127,9 @@ public class ConnectionTests
         using var server = new FakeTwsServer(Catalog()) { RejectClientId = true };
         await using var connection = Connection(server.Port);
         connection.Start();
-        Assert.True(await Until(() => connection.LastConnectError == LaunchError.ClientIdInUse));
+        var sawClientId = await Until(() => connection.LastConnectError == LaunchError.ClientIdInUse);
+        Assert.True(sawClientId,
+            $"last={connection.LastConnectError} state={connection.State} starts={server.StartApiClientIds.Count} messages={string.Join(",", server.LogicalMessageIds)}");
         Assert.Empty(server.ContractRequests);
         Assert.DoesNotContain((int)IBApi.OutgoingMessages.PlaceOrder, server.LogicalMessageIds);
 

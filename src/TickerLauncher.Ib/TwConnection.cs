@@ -393,8 +393,11 @@ public sealed class TwConnection : IAsyncDisposable
             link.Closed.Task,
             Task.Delay(options.ConnectTimeout, cancellationToken)).ConfigureAwait(false);
 
-        if (ready == link.Closed.Task && !link.SawClientIdInUse)
-            await Task.WhenAny(link.Fatal.Task, Task.Delay(300, cancellationToken)).ConfigureAwait(false);
+        if (!link.NextValidId.Task.IsCompletedSuccessfully)
+        {
+            // The reader can signal a reset before the pump decodes the frame already queued.
+            await Task.WhenAny(link.Fatal.Task, Task.Delay(400, cancellationToken)).ConfigureAwait(false);
+        }
 
         if (link.SawClientIdInUse || (link.Fatal.Task.IsCompletedSuccessfully && link.Fatal.Task.Result.Code == 326))
         {
@@ -612,7 +615,14 @@ public sealed class TwConnection : IAsyncDisposable
             FailPending();
         }
 
-        public override void error(Exception e) => Fatal.TrySetResult((502, e.Message));
+        public override void error(Exception e)
+        {
+            // A socket reset often arrives in the same beat as a queued 326.
+            // Leave Fatal for that API error; connectionClosed covers the drop.
+            SocketFault = e.Message;
+        }
+
+        public string? SocketFault { get; private set; }
 
         public override void error(int id, long errorTime, int errorCode, string errorMsg, string advancedOrderRejectJson)
         {
