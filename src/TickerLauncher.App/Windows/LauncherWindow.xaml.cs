@@ -231,7 +231,7 @@ public partial class LauncherWindow : Window
         var target = TickerParser.PeekGroup(Input.Text, _host.Settings.DisplayGroup);
         GroupChip.Background = Frozen(UiPalette.GroupFill(target));
         GroupChipText.Foreground = Frozen(UiPalette.GroupText(target));
-        GroupChipText.Text = target.ToString();
+        GroupChipText.Text = "Группа " + target.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private void SetError(string text)

@@ -20,7 +20,7 @@
     </Border.Effect>
     <DockPanel Margin="8">
       <DockPanel DockPanel.Dock="Top" Margin="16,12,12,8">
-        <Button DockPanel.Dock="Right" Content="Закрыть" Style="{DynamicResource SecondaryButton}" Click="OnClose" Padding="12,6"/>
+        <Button DockPanel.Dock="Right" Content="×" Style="{DynamicResource IconButton}" Click="OnClose" ToolTip="Закрыть" VerticalAlignment="Center"/>
         <StackPanel VerticalAlignment="Center">
           <TextBlock Text="Настройки" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/>
           <TextBlock Text="Только TWS. Заявки не отправляются." FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
@@ -74,13 +74,30 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
-                    <Button Margin="0,0,8,8" Padding="0" Cursor="Hand" Click="OnPickGroup" Tag="{Binding GroupId}" Style="{DynamicResource SecondaryButton}" HorizontalContentAlignment="Left">
-                      <StackPanel Orientation="Horizontal">
-                        <Border Background="{Binding Chip}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0">
-                          <TextBlock Text="{Binding GroupId}" Foreground="{Binding ChipText}" FontWeight="SemiBold"/>
-                        </Border>
-                        <TextBlock Text="{Binding Caption}" VerticalAlignment="Center"/>
-                      </StackPanel>
+                    <Button Width="64" Height="36" Margin="0,0,8,8" Padding="0" Cursor="Hand" Click="OnPickGroup" Tag="{Binding GroupId}" Focusable="True" ToolTip="{Binding GroupId, StringFormat=Группа {0}}">
+                      <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                          <Border x:Name="Ring" Width="64" Height="36" CornerRadius="18" BorderThickness="2" BorderBrush="Transparent" Background="Transparent" SnapsToDevicePixels="True">
+                            <Border Background="{Binding Chip}" CornerRadius="16" Margin="2">
+                              <Grid>
+                                <TextBlock Text="{Binding GroupId}" Foreground="{Binding ChipText}" FontWeight="SemiBold" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock Text="✓" Foreground="{Binding ChipText}" FontWeight="Bold" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0" Visibility="{Binding Mark}"/>
+                              </Grid>
+                            </Border>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Selected}" Value="True">
+                              <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource Text}"/>
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                              <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                              <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource FocusRing}"/>
+                            </Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Button.Template>
                     </Button>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>

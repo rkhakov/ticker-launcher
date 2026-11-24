@@ -34,7 +34,8 @@
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource Text}"
                    CaretBrush="{DynamicResource Accent}"
-                   Padding="0,2"
+                   Padding="16,6"
+                   VerticalContentAlignment="Center"
                    TextChanged="OnTextChanged"/>
           <TextBlock x:Name="Placeholder"
                      Text="Тикер, например AAPL"
@@ -42,10 +43,11 @@
                      FontWeight="SemiBold"
                      Foreground="{DynamicResource Muted}"
                      IsHitTestVisible="False"
+                     Margin="16,0,0,0"
                      VerticalAlignment="Center"/>
         </Grid>
-        <Border x:Name="GroupChip" Grid.Column="1" CornerRadius="8" Padding="10,4" VerticalAlignment="Center">
-          <TextBlock x:Name="GroupChipText" FontSize="14" FontWeight="SemiBold"/>
+        <Border x:Name="GroupChip" Grid.Column="1" CornerRadius="12" Padding="14,10" MinHeight="44" VerticalAlignment="Center">
+          <TextBlock x:Name="GroupChipText" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </Border>
       </Grid>
       <Border Height="1" Background="{DynamicResource CardBorder}" Margin="0,14,0,8"/>

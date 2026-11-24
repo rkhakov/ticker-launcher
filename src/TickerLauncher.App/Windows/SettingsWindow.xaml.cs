@@ -54,20 +54,18 @@ public partial class SettingsWindow : Window
     private void RefreshGroups()
     {
         var selected = _group;
-        GroupPicker.ItemsSource = Enumerable.Range(1, 7).Select(group => Chip(group, group == selected ? "выбрана" : "")).ToList();
+        GroupPicker.ItemsSource = Enumerable.Range(1, 7).Select(group => Chip(group, group == selected)).ToList();
         var rows = _host.Connection.DisplayGroups.Select(row => LiveRow(row, selected)).ToList();
         GroupList.ItemsSource = rows;
         GroupsEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static GroupChip Chip(int group, string caption) => new(
+    private static GroupChip Chip(int group, bool selected) => new(
         group,
-        caption,
+        selected,
+        selected ? Visibility.Visible : Visibility.Collapsed,
         Brush(UiPalette.GroupFill(group)),
-        Brush(UiPalette.GroupText(group)),
-        "—",
-        "",
-        System.Windows.Media.Brushes.Transparent);
+        Brush(UiPalette.GroupText(group)));
 
     private GroupRow LiveRow(DisplayGroupRow row, int selected)
     {
@@ -292,7 +290,7 @@ public partial class SettingsWindow : Window
             DragMove();
     }
 
-    private sealed record GroupChip(int GroupId, string Caption, System.Windows.Media.Brush Chip, System.Windows.Media.Brush ChipText, string Symbol, string Detail, System.Windows.Media.Brush RowBackground);
+    private sealed record GroupChip(int GroupId, bool Selected, Visibility Mark, System.Windows.Media.Brush Chip, System.Windows.Media.Brush ChipText);
 
     private sealed record GroupRow(int GroupId, string Symbol, string Detail, System.Windows.Media.Brush Chip, System.Windows.Media.Brush ChipText, System.Windows.Media.Brush RowBackground);
 }

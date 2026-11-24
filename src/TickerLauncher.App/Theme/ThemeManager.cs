@@ -36,6 +36,9 @@ public static class ThemeManager
         Set("Danger", "#FFB4AA");
         Set("Ok", "#8EE0B2");
         Set("FocusRing", "#9EBBFF");
+        Set("ScrollTrack", "#16161C");
+        Set("ScrollThumb", "#5A5A68");
+        Set("ScrollThumbHover", "#8E8E9C");
         Paint("Primary", "#2F5FE0", "#FFFFFF", "#244BB8", "#FFFFFF", "#1C3C96", "#FFFFFF", "#2A2A34", "#D0D0D8");
         Paint("Secondary", "#2A2A34", "#F4F4F6", "#3A3A48", "#FFFFFF", "#23232C", "#F4F4F6", "#222228", "#C8C8D2");
     }
@@ -56,6 +59,9 @@ public static class ThemeManager
         Set("Danger", "#9F1C14");
         Set("Ok", "#0E7A43");
         Set("FocusRing", "#1E4FCC");
+        Set("ScrollTrack", "#F7F6F3");
+        Set("ScrollThumb", "#B7B3AA");
+        Set("ScrollThumbHover", "#8E8A82");
         Paint("Primary", "#1E4FCC", "#FFFFFF", "#173E9E", "#FFFFFF", "#12307A", "#FFFFFF", "#E6E6EC", "#3A3A44");
         Paint("Secondary", "#FFFFFF", "#1A1A1E", "#E4EAF6", "#1A1A1E", "#D4DEF2", "#1A1A1E", "#E6E6EC", "#3A3A44");
     }
