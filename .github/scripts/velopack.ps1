@@ -206,4 +206,5 @@ if ($env:GITHUB_REF -like "refs/tags/v*") {
     )
 }
 
+Get-Process TickerLauncher, Update -ErrorAction SilentlyContinue | Stop-Process -Force
 Write-Host "Velopack pack, install, and update check finished."

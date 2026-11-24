@@ -85,9 +85,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TickerLauncher-Setup
-          path: |
-            releases/*-Setup.exe
-            releases/*.nupkg
-            releases/releases.win.json
+          path: releases/
           if-no-files-found: error
 
