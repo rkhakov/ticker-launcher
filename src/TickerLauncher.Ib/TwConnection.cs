@@ -393,7 +393,10 @@ public sealed class TwConnection : IAsyncDisposable
             link.Closed.Task,
             Task.Delay(options.ConnectTimeout, cancellationToken)).ConfigureAwait(false);
 
-        if (ready == link.Fatal.Task && link.Fatal.Task.Result.Code == 326)
+        if (ready == link.Closed.Task && !link.SawClientIdInUse)
+            await Task.WhenAny(link.Fatal.Task, Task.Delay(300, cancellationToken)).ConfigureAwait(false);
+
+        if (link.SawClientIdInUse || (link.Fatal.Task.IsCompletedSuccessfully && link.Fatal.Task.Result.Code == 326))
         {
             link.Disconnect();
             return LaunchError.ClientIdInUse;

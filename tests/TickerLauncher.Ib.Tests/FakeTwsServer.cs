@@ -147,7 +147,9 @@ public sealed class FakeTwsServer : IDisposable
         _ = ReadExact(stream, helloLength);
         SendConnectAck(stream);
 
-        while (!_stop && client.Connected)
+        // TcpClient.Connected is stale on Windows until an I/O poll, so the read loop
+        // ends on EOF instead of trusting that flag.
+        while (!_stop)
         {
             int length;
             try
@@ -178,7 +180,8 @@ public sealed class FakeTwsServer : IDisposable
             switch ((OutgoingMessages)logical)
             {
                 case OutgoingMessages.StartApi:
-                    OnStartApi(stream, proto);
+                    if (RejectStartApi(client, stream, proto))
+                        return;
                     break;
                 case OutgoingMessages.RequestContractData:
                     OnContract(stream, proto);
@@ -199,26 +202,53 @@ public sealed class FakeTwsServer : IDisposable
         }
     }
 
-    private void OnStartApi(NetworkStream stream, byte[] proto)
+    private bool RejectStartApi(TcpClient client, NetworkStream stream, byte[] proto)
     {
         var request = StartApiRequest.Parser.ParseFrom(proto);
         lock (_gate)
             StartApiClientIds.Add(request.HasClientId ? request.ClientId : -1);
 
-        if (RejectClientId)
+        if (!RejectClientId)
         {
-            Send(stream, IncomingMessage.Error, new ErrorMessage
-            {
-                Id = -1,
-                ErrorTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                ErrorCode = 326,
-                ErrorMsg = "Unable to connect as the client id is already in use. Retry with a unique client id."
-            });
-            throw new IOException("client id rejected");
+            Send(stream, IncomingMessage.ManagedAccounts, new ManagedAccounts { AccountsList = "DU1234567" });
+            Send(stream, IncomingMessage.NextValidId, new NextValidId { OrderId = 1 });
+            return false;
         }
 
-        Send(stream, IncomingMessage.ManagedAccounts, new ManagedAccounts { AccountsList = "DU1234567" });
-        Send(stream, IncomingMessage.NextValidId, new NextValidId { OrderId = 1 });
+        // Half-close after the 326 frame. An immediate Close() on Windows can RST
+        // and drop the error before the official client reads it.
+        Send(stream, IncomingMessage.Error, new ErrorMessage
+        {
+            Id = -1,
+            ErrorTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ErrorCode = 326,
+            ErrorMsg = "Unable to connect as the client id is already in use. Retry with a unique client id."
+        });
+        try
+        {
+            client.Client.Shutdown(SocketShutdown.Send);
+        }
+        catch (SocketException)
+        {
+        }
+
+        var until = Environment.TickCount64 + 2000;
+        while (Environment.TickCount64 < until)
+        {
+            try
+            {
+                if (client.Client.Poll(50_000, SelectMode.SelectRead) && client.Client.Available == 0)
+                    break;
+            }
+            catch (SocketException)
+            {
+                break;
+            }
+
+            Thread.Sleep(20);
+        }
+
+        return true;
     }
 
     private void OnContract(NetworkStream stream, byte[] proto)
