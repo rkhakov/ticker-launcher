@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using TickerLauncher.Core.Hotkey;
 
@@ -37,9 +38,10 @@ public sealed class GlobalHotkey : IDisposable
 
         if (!NativeWin.RegisterHotKey(_source.Handle, HotkeyId, mods, VirtualKey(chord.Key)))
         {
+            var win32 = Marshal.GetLastWin32Error();
             if (restorePrevious && previous is HotkeyChord restore)
                 TryApply(restore, restorePrevious: false, out _);
-            error = "Горячая клавиша занята другим приложением";
+            error = "не зарегистрирована, win32=" + win32;
             return false;
         }
 

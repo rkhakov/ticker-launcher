@@ -54,6 +54,8 @@ jobs:
           $text = Get-Content $log -Raw
           Write-Host $text
           if ($text -notmatch "tray created") { throw "Log does not contain 'tray created'" }
+          if ($text -notmatch "popup shown") { throw "Log does not contain 'popup shown'" }
+          if ($text -match " ERROR ") { throw "Log contains an exception" }
 
       - name: Upload exe
         uses: actions/upload-artifact@v4

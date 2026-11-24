@@ -101,15 +101,9 @@ public partial class App : System.Windows.Application
 
         // Tray before hotkey, settings, and TWS. A failure later must not hide the icon.
         System.Windows.Forms.Application.EnableVisualStyles();
-        _tray = new TrayController(OpenSettings, Reconnect, () => Shutdown(0));
+        _tray = new TrayController(OpenPopup, OpenSettings, Reconnect, () => Shutdown(0));
         _tray.SetState(TickerLauncher.Ib.LinkState.Disconnected);
         _log.Info(TrayCreatedLog);
-        if (_smoke)
-        {
-            _log.Info("smoke test ok");
-            Shutdown(0);
-            return;
-        }
 
         var settingsPath = JsonSettingsStore.DefaultPath();
         var firstRun = !File.Exists(settingsPath);
@@ -152,38 +146,64 @@ public partial class App : System.Windows.Application
         try
         {
             _launcher = new LauncherWindow(_host);
+            _log.Info("launcher window created");
         }
         catch (Exception ex)
         {
             _log.Error("launcher window: " + ex);
+            _tray.Balloon("Окно ввода тикера не создано. Подробности в журнале.");
+            if (!_smoke)
+                System.Windows.MessageBox.Show(
+                    "Окно ввода тикера не создано." + Environment.NewLine + ex.Message + Environment.NewLine + LogLocation.FilePath(),
+                    "Ticker Launcher",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            if (_smoke)
+            {
+                Shutdown(1);
+                return;
+            }
+        }
+
+        if (_smoke)
+        {
+            RunSmokeUi();
+            return;
         }
 
         _hotkey.Pressed += () =>
         {
+            _log.Info("hotkey pressed");
             var previous = NativeWin.GetForegroundWindow();
-            Dispatcher.BeginInvoke(() => _launcher?.Open(previous));
+            Dispatcher.BeginInvoke(() => OpenPopup(previous));
         };
 
         var hotkeyError = "";
         try
         {
             if (!HotkeyParser.TryParse(settings.Hotkey, out var chord, out _))
+            {
                 hotkeyError = "Горячая клавиша в настройках не распознана";
+                _log.Error("hotkey registration failed " + settings.Hotkey + ": " + hotkeyError);
+            }
             else if (!_hotkey.TryApply(chord, out hotkeyError))
-                _log.Error("hotkey: " + hotkeyError);
+                _log.Error("hotkey registration failed " + settings.Hotkey + ": " + hotkeyError);
             else
-                _log.Info("hotkey " + settings.Hotkey);
+                _log.Info("hotkey registration success " + HotkeyParser.Format(chord));
         }
         catch (Exception ex)
         {
             hotkeyError = "Не удалось зарегистрировать горячую клавишу";
-            _log.Error("hotkey: " + ex);
+            _log.Error("hotkey registration failed " + settings.Hotkey + ": " + ex.Message);
         }
 
         connection.StateChanged += state =>
         {
             Dispatcher.BeginInvoke(() => _tray?.SetState(state));
-            _log.Info("link " + state);
+            var detail = state == TickerLauncher.Ib.LinkState.Disconnected
+                ? " " + connection.LastConnectError + " " + connection.LastConnectDetail
+                : "";
+            _log.Info("link " + state + detail);
         };
         connection.Start();
         _log.Info("connection loop started");
@@ -283,6 +303,77 @@ public partial class App : System.Windows.Application
         {
             _log?.Info("mutex abandoned, taking ownership");
             return true;
+        }
+    }
+
+    private void RunSmokeUi()
+    {
+        try
+        {
+            if (_launcher == null || _host == null)
+                throw new InvalidOperationException("launcher window was not created");
+
+            _launcher.Open(IntPtr.Zero);
+            var settingsWindow = new SettingsWindow(_host);
+            settingsWindow.Show();
+            var onScreen = IsOnScreen(_launcher);
+            _log!.Info($"popup shown visible={_launcher.IsVisible} onScreen={onScreen} settings={settingsWindow.IsVisible} left={_launcher.Left:0} top={_launcher.Top:0}");
+            if (!_launcher.IsVisible || !settingsWindow.IsVisible || !onScreen)
+                throw new InvalidOperationException("popup or settings window is not visible on screen");
+            settingsWindow.Close();
+            _launcher.Hide();
+            Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            _log?.Error("smoke ui: " + ex);
+            Shutdown(1);
+        }
+    }
+
+    private static bool IsOnScreen(Window window)
+    {
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(window);
+        var scaleX = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
+        var scaleY = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+        var rect = new System.Drawing.Rectangle(
+            (int)(window.Left * scaleX),
+            (int)(window.Top * scaleY),
+            Math.Max(1, (int)(window.ActualWidth * scaleX)),
+            Math.Max(1, (int)(window.ActualHeight * scaleY)));
+        return System.Windows.Forms.Screen.AllScreens.Any(screen => screen.WorkingArea.IntersectsWith(rect));
+    }
+
+    private void OpenPopup()
+    {
+        var previous = NativeWin.GetForegroundWindow();
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OpenPopup(previous));
+            return;
+        }
+
+        OpenPopup(previous);
+    }
+
+    private void OpenPopup(IntPtr previous)
+    {
+        _log?.Info("popup show requested previous=" + previous);
+        if (_launcher == null)
+        {
+            _log?.Error("popup show skipped: launcher window was not created");
+            _tray?.Balloon("Окно ввода тикера не создано. См. журнал.");
+            return;
+        }
+
+        try
+        {
+            _launcher.Open(previous);
+        }
+        catch (Exception ex)
+        {
+            _log?.Error("popup show: " + ex);
+            _tray?.Balloon("Не удалось открыть окно ввода. См. журнал.");
         }
     }
 

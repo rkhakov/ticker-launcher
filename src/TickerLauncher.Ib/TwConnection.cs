@@ -77,6 +77,8 @@ public sealed class TwConnection : IAsyncDisposable
 
     public LaunchError LastConnectError { get; private set; } = LaunchError.None;
 
+    public string LastConnectDetail { get; private set; } = "";
+
     public int Generation => _generation;
 
     public event Action<LinkState>? StateChanged;
@@ -291,6 +293,10 @@ public sealed class TwConnection : IAsyncDisposable
                     {
                         break;
                     }
+
+                    LastConnectDetail = string.IsNullOrWhiteSpace(link.SocketFault)
+                        ? "connection closed by TWS"
+                        : "connection closed: " + link.SocketFault;
                 }
             }
             else
@@ -359,6 +365,9 @@ public sealed class TwConnection : IAsyncDisposable
                 // The socket close unblocks eConnect.
             }
 
+            LastConnectDetail = cancellationToken.IsCancellationRequested
+                ? "connect cancelled"
+                : $"timeout opening {options.Host}:{options.Port} before TWS accepted the socket";
             return cancellationToken.IsCancellationRequested ? LaunchError.NotConnected : LaunchError.Timeout;
         }
 
@@ -366,7 +375,14 @@ public sealed class TwConnection : IAsyncDisposable
         if (!link.Socket.IsConnected())
         {
             link.Disconnect();
-            return link.SawClientIdInUse ? LaunchError.ClientIdInUse : LaunchError.ConnectionRefused;
+            if (link.SawClientIdInUse)
+            {
+                LastConnectDetail = "clientId " + options.ClientId + " is already in use (326). " + Describe(link);
+                return LaunchError.ClientIdInUse;
+            }
+
+            LastConnectDetail = "socket refused or API disabled on " + options.Host + ":" + options.Port + ". " + Describe(link);
+            return LaunchError.ConnectionRefused;
         }
 
         // Official sample: create the reader only after the version handshake.
@@ -402,6 +418,7 @@ public sealed class TwConnection : IAsyncDisposable
         if (link.SawClientIdInUse || (link.Fatal.Task.IsCompletedSuccessfully && link.Fatal.Task.Result.Code == 326))
         {
             link.Disconnect();
+            LastConnectDetail = "clientId " + options.ClientId + " is already in use (326). " + Describe(link);
             return LaunchError.ClientIdInUse;
         }
 
@@ -409,13 +426,30 @@ public sealed class TwConnection : IAsyncDisposable
         {
             link.Disconnect();
             if (cancellationToken.IsCancellationRequested)
+            {
+                LastConnectDetail = "connect cancelled";
                 return LaunchError.NotConnected;
+            }
+
+            LastConnectDetail = "handshake timeout waiting for nextValidId on " + options.Host + ":" + options.Port
+                + ". TWS may be showing Accept incoming connection. " + Describe(link);
             return link.SawClientIdInUse ? LaunchError.ClientIdInUse : LaunchError.Timeout;
         }
 
         lock (_gate)
             _link = link;
+        LastConnectDetail = "connected, nextValidId received";
         return LaunchError.None;
+    }
+
+    private static string Describe(LiveLink link)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(link.SocketFault))
+            parts.Add("socket: " + link.SocketFault);
+        if (link.Fatal.Task.IsCompletedSuccessfully)
+            parts.Add("api " + link.Fatal.Task.Result.Code + ": " + link.Fatal.Task.Result.Message);
+        return parts.Count == 0 ? "no api error text" : string.Join("; ", parts);
     }
 
     private void CancelDelay()

@@ -11,13 +11,14 @@ internal sealed class TrayController : IDisposable
     private readonly Icon _connecting;
     private readonly Icon _disconnected;
 
-    public TrayController(Action openSettings, Action reconnect, Action exit)
+    public TrayController(Action openPopup, Action openSettings, Action reconnect, Action exit)
     {
         _connected = TrayIcons.Create(Color.FromArgb(80, 210, 140), _handles);
         _connecting = TrayIcons.Create(Color.FromArgb(226, 177, 90), _handles);
         _disconnected = TrayIcons.Create(Color.FromArgb(225, 90, 74), _handles);
 
         var menu = new ContextMenuStrip();
+        menu.Items.Add("Ввести тикер", null, (_, _) => openPopup());
         menu.Items.Add("Настройки", null, (_, _) => openSettings());
         menu.Items.Add("Переподключить", null, (_, _) => reconnect());
         menu.Items.Add(new ToolStripSeparator());
@@ -30,7 +31,11 @@ internal sealed class TrayController : IDisposable
             Visible = true,
             ContextMenuStrip = menu
         };
-        _icon.DoubleClick += (_, _) => openSettings();
+        _icon.MouseClick += (_, args) =>
+        {
+            if (args.Button == MouseButtons.Left)
+                openPopup();
+        };
     }
 
     public void SetState(TickerLauncher.Ib.LinkState state)

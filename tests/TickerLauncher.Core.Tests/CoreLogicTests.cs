@@ -235,9 +235,10 @@ public class CoreLogicTests
         Assert.Equal(TimeSpan.FromSeconds(1), ReconnectBackoff.Delay(0, false));
         Assert.Equal(TimeSpan.FromSeconds(2), ReconnectBackoff.Delay(1, false));
         Assert.Equal(TimeSpan.FromSeconds(4), ReconnectBackoff.Delay(2, false));
-        Assert.Equal(TimeSpan.FromSeconds(16), ReconnectBackoff.Delay(4, false));
-        Assert.Equal(TimeSpan.FromSeconds(30), ReconnectBackoff.Delay(5, false));
-        Assert.Equal(TimeSpan.FromSeconds(15), ReconnectBackoff.Delay(0, true));
+        Assert.Equal(TimeSpan.FromSeconds(8), ReconnectBackoff.Delay(3, false));
+        Assert.Equal(TimeSpan.FromSeconds(8), ReconnectBackoff.Delay(4, false));
+        Assert.Equal(TimeSpan.FromSeconds(8), ReconnectBackoff.Delay(8, false));
+        Assert.Equal(TimeSpan.FromSeconds(10), ReconnectBackoff.Delay(0, true));
     }
 
     [Fact]

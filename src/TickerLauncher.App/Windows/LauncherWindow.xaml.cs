@@ -25,12 +25,13 @@ public partial class LauncherWindow : Window
         _host = host;
         _session = new SuggestionSession(host.History, host.Settings.DisplayGroup);
         InitializeComponent();
-        RenderTransform = new TranslateTransform(0, 12);
+        Shell.RenderTransform = new TranslateTransform(0, 12);
         _host.Connection.StateChanged += _ => Dispatcher.BeginInvoke(UpdateStatus);
     }
 
     public void Open(IntPtr previousForeground)
     {
+        _host.Log.Info("popup show attempt previous=" + previousForeground);
         _previous = previousForeground;
         _openedUtc = DateTime.UtcNow;
         _acceptDeactivate = false;
@@ -42,14 +43,26 @@ public partial class LauncherWindow : Window
         _session.SetText("");
         RefreshSuggestions();
         UpdateStatus();
-        Opacity = 0;
         Show();
         UpdateLayout();
         PositionOnActiveMonitor();
         Activate();
         Input.Focus();
         Keyboard.Focus(Input);
+        AnimateIn();
+        _host.Log.Info($"popup shown visible={IsVisible} left={Left:0} top={Top:0} width={ActualWidth:0} height={ActualHeight:0} active={IsActive}");
+    }
 
+    private void AnimateIn()
+    {
+        Shell.Opacity = 0;
+        if (Shell.RenderTransform is not TranslateTransform shift)
+        {
+            shift = new TranslateTransform(0, 12);
+            Shell.RenderTransform = shift;
+        }
+
+        shift.Y = 12;
         var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
@@ -58,9 +71,8 @@ public partial class LauncherWindow : Window
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
         };
-        BeginAnimation(OpacityProperty, fade);
-        ((TranslateTransform)RenderTransform).BeginAnimation(TranslateTransform.YProperty, slide);
-        Dispatcher.BeginInvoke(() => _acceptDeactivate = true);
+        Shell.BeginAnimation(OpacityProperty, fade);
+        shift.BeginAnimation(TranslateTransform.YProperty, slide);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -172,12 +184,19 @@ public partial class LauncherWindow : Window
         }
     }
 
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        Dispatcher.BeginInvoke(() => _acceptDeactivate = true);
+    }
+
     private void OnDeactivated(object sender, EventArgs e)
     {
         if (!_acceptDeactivate || !IsVisible)
             return;
         if (DateTime.UtcNow - _openedUtc < TimeSpan.FromMilliseconds(200))
             return;
+        _host.Log.Info("popup closed on deactivate");
         ClosePopup();
     }
 
