@@ -22,7 +22,36 @@ public partial class SettingsWindow : Window
         ThemeBox.Items.Add("Светлая");
         HotkeyBox.PreviewKeyDown += OnHotkeyPreview;
         LoadFrom(host.Settings);
+        host.Connection.DisplayGroupsChanged += OnGroupsChanged;
+        Closed += (_, _) => host.Connection.DisplayGroupsChanged -= OnGroupsChanged;
+        RefreshGroups();
     }
+
+    private void OnGroupsChanged() => Dispatcher.BeginInvoke(RefreshGroups);
+
+    private void RefreshGroups()
+    {
+        GroupList.ItemsSource = _host.Connection.DisplayGroups
+            .Select(row => new GroupLine(row.GroupId, FormatGroup(row)))
+            .ToList();
+    }
+
+    private static string FormatGroup(DisplayGroupRow row)
+    {
+        if (string.IsNullOrWhiteSpace(row.ContractInfo))
+            return row.GroupId + ": пусто";
+        if (string.IsNullOrWhiteSpace(row.Symbol))
+            return row.GroupId + ": " + row.ContractInfo;
+        return row.GroupId + ": " + row.Symbol + " (" + row.ContractInfo + ")";
+    }
+
+    private void OnPickGroup(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button button && int.TryParse(button.Tag?.ToString(), out var group))
+            GroupBox.SelectedItem = group;
+    }
+
+    private sealed record GroupLine(int GroupId, string Label);
 
     public void LoadFrom(AppSettings settings)
     {

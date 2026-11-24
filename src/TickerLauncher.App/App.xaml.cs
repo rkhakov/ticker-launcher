@@ -123,6 +123,8 @@ public partial class App : System.Windows.Application
         _hotkey = new GlobalHotkey();
         TryAttachHotkeyWindow();
         _host = new AppHost(settings, store, history, _log, connection, _hotkey);
+        _host.Toast += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message));
+        connection.ApiTrace += line => _log.Info(line);
         if (_activatePending)
             Dispatcher.BeginInvoke(OpenSettings);
         try

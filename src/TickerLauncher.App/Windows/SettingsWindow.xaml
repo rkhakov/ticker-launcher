@@ -70,6 +70,16 @@
         </StackPanel>
       </UniformGrid>
 
+      <TextBlock Text="Группы TWS" Foreground="{DynamicResource Muted}" Margin="0,4,0,4"/>
+      <TextBlock Text="Смените тикер в BookTrader — здесь обновится номер группы. Нажмите строку, чтобы выбрать её." TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+      <ItemsControl x:Name="GroupList" Margin="0,0,0,12">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Button Content="{Binding Label}" Tag="{Binding GroupId}" Click="OnPickGroup" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,2,0,2"/>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
       <CheckBox x:Name="AutostartBox" Content="Запускать вместе с Windows" Foreground="{DynamicResource Text}" Margin="0,0,0,16"/>
 
       <DockPanel Margin="0,0,0,12">

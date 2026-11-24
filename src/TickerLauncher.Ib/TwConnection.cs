@@ -14,6 +14,8 @@ public enum LinkState
     Connected
 }
 
+public sealed record DisplayGroupRow(int GroupId, string ContractInfo, string Symbol);
+
 public sealed record LaunchResult(
     bool Ok,
     string Symbol,
@@ -21,7 +23,8 @@ public sealed record LaunchResult(
     int ConId,
     string ContractInfo,
     LaunchError Error,
-    string Message)
+    string Message,
+    bool Confirmed = false)
 {
     public static LaunchResult Fail(LaunchError error, string? detail = null) =>
         new(false, "", 0, 0, "", error, UserText.For(error, detail));
@@ -51,6 +54,8 @@ public sealed class TwConnectionOptions
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(8);
 
     public TimeSpan UpdateSettle { get; init; } = TimeSpan.FromMilliseconds(250);
+
+    public TimeSpan GroupConfirmTimeout { get; init; } = TimeSpan.FromSeconds(1);
 
     public Func<int, bool, TimeSpan>? Backoff { get; init; }
 }
@@ -82,6 +87,21 @@ public sealed class TwConnection : IAsyncDisposable
     public int Generation => _generation;
 
     public event Action<LinkState>? StateChanged;
+
+    public event Action<string>? ApiTrace;
+
+    public event Action? DisplayGroupsChanged;
+
+    public IReadOnlyList<DisplayGroupRow> DisplayGroups
+    {
+        get
+        {
+            lock (_gate)
+                return _groups.ToArray();
+        }
+    }
+
+    private List<DisplayGroupRow> _groups = [];
 
     public void UpdateOptions(TwConnectionOptions options)
     {
@@ -186,9 +206,10 @@ public sealed class TwConnection : IAsyncDisposable
         }
 
         var contractInfo = DisplayGroupFormat.ForSmart(selection.Contract.ConId);
+        bool confirmed;
         try
         {
-            await link.ShowInGroupAsync(parsed.DisplayGroup, contractInfo, options.RequestTimeout, options.UpdateSettle, cancellationToken)
+            confirmed = await link.ShowInGroupAsync(parsed.DisplayGroup, contractInfo, selection.Contract.ConId, options.RequestTimeout, options.GroupConfirmTimeout, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (TryUnwrap(ex, out var failure))
@@ -196,8 +217,10 @@ public sealed class TwConnection : IAsyncDisposable
             return LaunchResult.Fail(failure.Error, failure.Detail);
         }
 
-        return new LaunchResult(true, selection.Contract.Symbol, parsed.DisplayGroup, selection.Contract.ConId, contractInfo, LaunchError.None,
-            $"{selection.Contract.Symbol} → группа {parsed.DisplayGroup}");
+        var message = confirmed
+            ? $"TWS подтвердил {selection.Contract.Symbol} в группе {parsed.DisplayGroup}"
+            : $"TWS не подтвердил — окна не привязаны к группе {parsed.DisplayGroup}?";
+        return new LaunchResult(true, selection.Contract.Symbol, parsed.DisplayGroup, selection.Contract.ConId, contractInfo, LaunchError.None, message, confirmed);
     }
 
     /// <summary>
@@ -436,10 +459,28 @@ public sealed class TwConnection : IAsyncDisposable
             return link.SawClientIdInUse ? LaunchError.ClientIdInUse : LaunchError.Timeout;
         }
 
+        link.Trace = line => ApiTrace?.Invoke(line);
+        link.GroupsPublished = PublishGroups;
+        try
+        {
+            await link.WatchAllGroupsAsync(_options.DefaultGroup, _options.RequestTimeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            ApiTrace?.Invoke("watch groups failed: " + ex.Message);
+        }
+
         lock (_gate)
             _link = link;
         LastConnectDetail = "connected, nextValidId received";
         return LaunchError.None;
+    }
+
+    private void PublishGroups(IReadOnlyList<DisplayGroupRow> rows)
+    {
+        lock (_gate)
+            _groups = rows.ToList();
+        DisplayGroupsChanged?.Invoke();
     }
 
     private static string Describe(LiveLink link)
@@ -503,10 +544,10 @@ public sealed class TwConnection : IAsyncDisposable
         private readonly object _send = new();
         private readonly ConcurrentDictionary<int, ContractWait> _contracts = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> _groupLists = new();
-        private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> _groupUpdates = new();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<(int Code, string Message)>> _requestErrors = new();
         private int _nextId = 1000;
-        private int? _subscribedGroup;
+        private readonly Dictionary<int, GroupSub> _subs = new();
+        private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> _nextUpdate = new();
 
         public LiveLink()
         {
@@ -601,44 +642,80 @@ public sealed class TwConnection : IAsyncDisposable
             return ParseGroups(wait.Task.Result);
         }
 
-        public async Task ShowInGroupAsync(int group, string contractInfo, TimeSpan timeout, TimeSpan settle, CancellationToken cancellationToken)
+        public async Task WatchAllGroupsAsync(int preferredGroup, TimeSpan timeout, CancellationToken cancellationToken)
         {
-            if (_subscribedGroup != group)
+            var groups = await QueryGroupsAsync(timeout, cancellationToken).ConfigureAwait(false);
+            Trace?.Invoke("queryDisplayGroups -> " + (groups.Count == 0 ? "(empty)" : string.Join("|", groups)));
+            foreach (var group in groups)
+                await EnsureSubscribedAsync(group, timeout, cancellationToken).ConfigureAwait(false);
+            if (preferredGroup is >= 1 and <= 7 && !groups.Contains(preferredGroup))
+                await EnsureSubscribedAsync(preferredGroup, timeout, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<bool> ShowInGroupAsync(int group, string contractInfo, int conId, TimeSpan timeout, TimeSpan confirmTimeout, CancellationToken cancellationToken)
+        {
+            var sub = await EnsureSubscribedAsync(group, timeout, cancellationToken).ConfigureAwait(false);
+            var wait = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _nextUpdate[sub.RequestId] = wait;
+            var errors = ArmError(sub.RequestId);
+            Trace?.Invoke($"updateDisplayGroup({sub.RequestId}, {contractInfo}) group={group}");
+            lock (_send)
+                Socket.updateDisplayGroup(sub.RequestId, contractInfo);
+
+            // Docs: updateDisplayGroup has no success reply. The subscription's displayGroupUpdated
+            // fires again when the selected contract in that group changes.
+            var settled = await Task.WhenAny(wait.Task, errors.Task, Task.Delay(confirmTimeout, cancellationToken)).ConfigureAwait(false);
+            _requestErrors.TryRemove(sub.RequestId, out _);
+            _nextUpdate.TryRemove(sub.RequestId, out _);
+            if (settled == errors.Task)
+                throw new LaunchFailedException(LaunchError.Api, errors.Task.Result.Message);
+            if (settled != wait.Task)
             {
-                if (_subscribedGroup != null)
-                {
-                    var cancelId = NextRequestId();
-                    lock (_send)
-                        Socket.unsubscribeFromGroupEvents(cancelId);
-                }
-
-                var subscribeId = NextRequestId();
-                var updated = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _groupUpdates[subscribeId] = updated;
-                var errors = ArmError(subscribeId);
-                lock (_send)
-                    Socket.subscribeToGroupEvents(subscribeId, group);
-
-                var completed = await Task.WhenAny(updated.Task, errors.Task, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false);
-                _groupUpdates.TryRemove(subscribeId, out _);
-                _requestErrors.TryRemove(subscribeId, out _);
-                if (completed == errors.Task)
-                    throw new LaunchFailedException(LaunchError.Api, errors.Task.Result.Message);
-                if (completed != updated.Task)
-                    throw new LaunchFailedException(LaunchError.Timeout);
-                _subscribedGroup = group;
+                Trace?.Invoke($"display group {group} was not confirmed within {confirmTimeout.TotalSeconds:0.#}s");
+                return false;
             }
 
-            var updateId = NextRequestId();
-            var updateError = ArmError(updateId);
-            lock (_send)
-                Socket.updateDisplayGroup(updateId, contractInfo);
+            var echoed = wait.Task.Result ?? "";
+            var confirmed = echoed.Contains(conId.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Trace?.Invoke(confirmed
+                ? $"display group {group} confirmed {echoed}"
+                : $"display group {group} echoed '{echoed}', expected conId {conId}");
+            return confirmed;
+        }
 
-            // updateDisplayGroup has no success callback unless TWS reports an error.
-            var settled = await Task.WhenAny(updateError.Task, Task.Delay(settle, cancellationToken)).ConfigureAwait(false);
-            _requestErrors.TryRemove(updateId, out _);
-            if (settled == updateError.Task)
-                throw new LaunchFailedException(LaunchError.Api, updateError.Task.Result.Message);
+        private async Task<GroupSub> EnsureSubscribedAsync(int group, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            if (_subs.TryGetValue(group, out var existing))
+                return existing;
+
+            var reqId = NextRequestId();
+            var sub = new GroupSub(group, reqId);
+            _subs[group] = sub;
+            var updated = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _nextUpdate[reqId] = updated;
+            var errors = ArmError(reqId);
+            Trace?.Invoke($"subscribeToGroupEvents({reqId}, {group})");
+            lock (_send)
+                Socket.subscribeToGroupEvents(reqId, group);
+
+            var completed = await Task.WhenAny(updated.Task, errors.Task, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false);
+            _requestErrors.TryRemove(reqId, out _);
+            _nextUpdate.TryRemove(reqId, out _);
+            if (completed == errors.Task)
+            {
+                _subs.Remove(group);
+                throw new LaunchFailedException(LaunchError.Api, errors.Task.Result.Message);
+            }
+
+            if (completed != updated.Task)
+            {
+                _subs.Remove(group);
+                throw new LaunchFailedException(LaunchError.Timeout, $"subscribeToGroupEvents({reqId}, {group}) timed out");
+            }
+
+            sub.ContractInfo = updated.Task.Result ?? "";
+            Publish();
+            return sub;
         }
 
         public override void nextValidId(int orderId) => NextValidId.TrySetResult(orderId);
@@ -658,8 +735,13 @@ public sealed class TwConnection : IAsyncDisposable
 
         public string? SocketFault { get; private set; }
 
+        public Action<string>? Trace { get; set; }
+
+        public Action<IReadOnlyList<DisplayGroupRow>>? GroupsPublished { get; set; }
+
         public override void error(int id, long errorTime, int errorCode, string errorMsg, string advancedOrderRejectJson)
         {
+            Trace?.Invoke($"error({id}, {errorCode}, {errorMsg})");
             if (IsInformational(errorCode))
                 return;
 
@@ -701,14 +783,92 @@ public sealed class TwConnection : IAsyncDisposable
 
         public override void displayGroupList(int reqId, string groups)
         {
+            Trace?.Invoke($"displayGroupList({reqId}, {groups})");
             if (_groupLists.TryGetValue(reqId, out var wait))
                 wait.TrySetResult(groups ?? "");
         }
 
         public override void displayGroupUpdated(int reqId, string contractInfo)
         {
-            if (_groupUpdates.TryGetValue(reqId, out var wait))
-                wait.TrySetResult(contractInfo ?? "");
+            var info = contractInfo ?? "";
+            Trace?.Invoke($"displayGroupUpdated({reqId}, {info})");
+            if (_nextUpdate.TryRemove(reqId, out var wait))
+                wait.TrySetResult(info);
+
+            GroupSub? sub = null;
+            lock (_subs)
+            {
+                sub = _subs.Values.FirstOrDefault(item => item.RequestId == reqId);
+            }
+
+            if (sub == null)
+                return;
+
+            sub.ContractInfo = info;
+            Publish();
+            if (TryParseConId(info, out var conId))
+                _ = ResolveSymbolAsync(sub, conId);
+        }
+
+        private async Task ResolveSymbolAsync(GroupSub sub, int conId)
+        {
+            try
+            {
+                var rows = await RequestByConIdAsync(conId, TimeSpan.FromSeconds(4), CancellationToken.None).ConfigureAwait(false);
+                var match = rows.FirstOrDefault();
+                if (match == null || string.IsNullOrWhiteSpace(match.Symbol))
+                    return;
+                sub.Symbol = match.Symbol;
+                Publish();
+            }
+            catch (Exception ex)
+            {
+                Trace?.Invoke("conId " + conId + " lookup failed: " + ex.Message);
+            }
+        }
+
+        private async Task<IReadOnlyList<ContractCandidate>> RequestByConIdAsync(int conId, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            var id = NextRequestId();
+            var wait = new ContractWait();
+            _contracts[id] = wait;
+            var errors = ArmError(id);
+            var contract = new Contract { ConId = conId, Exchange = "SMART" };
+            lock (_send)
+                Socket.reqContractDetails(id, contract);
+            var completed = await Task.WhenAny(wait.Done.Task, errors.Task, Task.Delay(timeout, cancellationToken)).ConfigureAwait(false);
+            _contracts.TryRemove(id, out _);
+            _requestErrors.TryRemove(id, out _);
+            if (completed == wait.Done.Task)
+                return wait.Done.Task.Result;
+            return [];
+        }
+
+        private void Publish()
+        {
+            var rows = _subs.Values
+                .OrderBy(item => item.GroupId)
+                .Select(item => new DisplayGroupRow(item.GroupId, item.ContractInfo, item.Symbol))
+                .ToList();
+            GroupsPublished?.Invoke(rows);
+        }
+
+        private static bool TryParseConId(string contractInfo, out int conId)
+        {
+            conId = 0;
+            if (string.IsNullOrWhiteSpace(contractInfo) || contractInfo.Equals("none", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var at = contractInfo.IndexOf('@');
+            var head = at > 0 ? contractInfo[..at] : contractInfo;
+            return int.TryParse(head, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out conId) && conId > 0;
+        }
+
+        private sealed class GroupSub(int groupId, int requestId)
+        {
+            public int GroupId { get; } = groupId;
+            public int RequestId { get; } = requestId;
+            public string ContractInfo { get; set; } = "";
+            public string Symbol { get; set; } = "";
         }
 
         private int NextRequestId() => Interlocked.Increment(ref _nextId);
@@ -726,7 +886,7 @@ public sealed class TwConnection : IAsyncDisposable
                 wait.Done.TrySetException(new LaunchFailedException(LaunchError.NotConnected));
             foreach (var wait in _groupLists.Values)
                 wait.TrySetException(new LaunchFailedException(LaunchError.NotConnected));
-            foreach (var wait in _groupUpdates.Values)
+            foreach (var wait in _nextUpdate.Values)
                 wait.TrySetException(new LaunchFailedException(LaunchError.NotConnected));
         }
 

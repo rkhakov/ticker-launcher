@@ -22,13 +22,17 @@ public class ConnectionTests
         Assert.Equal(265598, result.ConId);
         Assert.Equal("265598@SMART", result.ContractInfo);
 
-        var request = Assert.Single(server.ContractRequests);
+        var request = Assert.Single(server.ContractRequests, item => item.Symbol == "AAPL");
         Assert.Equal("AAPL", request.Symbol);
         Assert.Equal("STK", request.SecType);
         Assert.Equal("SMART", request.Exchange);
         Assert.Equal("USD", request.Currency);
-        Assert.Equal(1, Assert.Single(server.Subscriptions));
-        Assert.Equal(new CapturedUpdate(1, "265598@SMART"), Assert.Single(server.Updates));
+        Assert.True(result.Confirmed);
+        var sub = Assert.Single(server.Subscriptions, item => item.GroupId == 1);
+        var update = Assert.Single(server.Updates, item => item.Applied);
+        Assert.Equal(sub.ReqId, update.ReqId);
+        Assert.Equal(1, update.Group);
+        Assert.Equal("265598@SMART", update.ContractInfo);
         Assert.All(server.RawMessageIds, id => Assert.True(id > IBApi.Constants.PROTOBUF_MSG_ID));
         Assert.DoesNotContain((int)IBApi.OutgoingMessages.PlaceOrder, server.LogicalMessageIds);
         Assert.DoesNotContain((int)IBApi.OutgoingMessages.ExerciseOptions, server.LogicalMessageIds);
@@ -49,7 +53,11 @@ public class ConnectionTests
         Assert.Equal(272093, result.ConId);
         Assert.Equal("272093@SMART", result.ContractInfo);
         Assert.Equal(2, result.Group);
-        Assert.Contains(server.Updates, update => update.Group == 2 && update.ContractInfo == "272093@SMART");
+        var sub = Assert.Single(server.Subscriptions, item => item.GroupId == 2);
+        var update = Assert.Single(server.Updates, item => item.Applied && item.Group == 2);
+        Assert.Equal(sub.ReqId, update.ReqId);
+        Assert.Equal("272093@SMART", update.ContractInfo);
+        Assert.True(result.Confirmed);
         Assert.DoesNotContain(server.Updates, update => update.ContractInfo.StartsWith("888001", StringComparison.Ordinal));
         Assert.Contains(server.ContractRequests, request => request.Symbol == "MSFT" && request.SecType == "STK");
     }
@@ -100,7 +108,6 @@ public class ConnectionTests
         Assert.Equal("NASDAQ", report.AaplPrimary);
         Assert.Equal(new[] { 1, 2, 3, 4, 5, 6, 7 }, report.DisplayGroups);
         Assert.Empty(server.Updates);
-        Assert.Empty(server.Subscriptions);
         Assert.DoesNotContain((int)IBApi.OutgoingMessages.PlaceOrder, server.LogicalMessageIds);
         Assert.DoesNotContain((int)IBApi.OutgoingMessages.UpdateDisplayGroup, server.LogicalMessageIds);
     }

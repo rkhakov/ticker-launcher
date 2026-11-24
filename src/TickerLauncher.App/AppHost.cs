@@ -32,13 +32,21 @@ public sealed class AppHost
 
     public TwConnection Connection { get; }
 
+    public event Action<string>? Toast;
+
+    public void Notify(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+            Toast?.Invoke(message);
+    }
+
     public async Task<LaunchResult> LaunchAsync(string text)
     {
         var result = await Connection.LaunchAsync(text);
         if (result.Ok)
         {
             History.Remember(result.Symbol);
-            Log.Info($"group {result.Group} {result.ContractInfo}");
+            Log.Info($"group {result.Group} {result.ContractInfo} confirmed={result.Confirmed}");
         }
         else
         {

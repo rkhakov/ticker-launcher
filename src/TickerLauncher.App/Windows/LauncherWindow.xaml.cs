@@ -162,13 +162,18 @@ public partial class LauncherWindow : Window
         try
         {
             var result = await _host.LaunchAsync(text);
-            if (result.Ok)
+            _host.Notify(result.Message);
+            if (result.Ok && result.Confirmed)
             {
+                StatusLine.Text = result.Message;
+                await Task.Delay(600);
                 ClosePopup();
                 return;
             }
 
-            ErrorLine.Text = result.Message;
+            if (result.Ok)
+                StatusLine.Text = result.Message;
+            ErrorLine.Text = result.Ok ? "" : result.Message;
             UpdateStatus();
             Input.Focus();
         }

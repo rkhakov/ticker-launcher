@@ -17,9 +17,11 @@ public sealed record FakeInstrument(
     string PrimaryExchange,
     string LongName);
 
-public sealed record CapturedContractRequest(int ReqId, string Symbol, string SecType, string Exchange, string Currency);
+public sealed record CapturedContractRequest(int ReqId, string Symbol, string SecType, string Exchange, string Currency, int ConId = 0);
 
-public sealed record CapturedUpdate(int Group, string ContractInfo);
+public sealed record CapturedSubscription(int ReqId, int GroupId);
+
+public sealed record CapturedUpdate(int ReqId, int Group, string ContractInfo, bool Applied);
 
 /// <summary>
 /// In-process stand-in for TWS. Framing follows the official C# client:
@@ -36,7 +38,6 @@ public sealed class FakeTwsServer : IDisposable
     private readonly object _gate = new();
     private TcpClient? _client;
     private volatile bool _stop;
-    private int _activeGroup;
 
     public FakeTwsServer(IEnumerable<FakeInstrument> catalog, string groups = "1|2|3|4|5|6|7")
     {
@@ -63,7 +64,9 @@ public sealed class FakeTwsServer : IDisposable
 
     public List<CapturedContractRequest> ContractRequests { get; } = [];
 
-    public List<int> Subscriptions { get; } = [];
+    public List<CapturedSubscription> Subscriptions { get; } = [];
+
+    private readonly Dictionary<int, int> _subscriptionByRequest = new();
 
     public List<CapturedUpdate> Updates { get; } = [];
 
@@ -193,10 +196,10 @@ public sealed class FakeTwsServer : IDisposable
                     OnSubscribe(stream, proto);
                     break;
                 case OutgoingMessages.UpdateDisplayGroup:
-                    OnUpdate(proto);
+                    OnUpdate(stream, proto);
                     break;
                 case OutgoingMessages.UnsubscribeFromGroupEvents:
-                    _activeGroup = 0;
+                    OnUnsubscribe(proto);
                     break;
             }
         }
@@ -238,13 +241,17 @@ public sealed class FakeTwsServer : IDisposable
             contract.HasSymbol ? contract.Symbol : "",
             contract.HasSecType ? contract.SecType : "",
             contract.HasExchange ? contract.Exchange : "",
-            contract.HasCurrency ? contract.Currency : "");
+            contract.HasCurrency ? contract.Currency : "",
+            contract.HasConId ? contract.ConId : 0);
         lock (_gate)
             ContractRequests.Add(captured);
 
         foreach (var instrument in _catalog)
         {
-            if (!string.Equals(instrument.Symbol, captured.Symbol, StringComparison.OrdinalIgnoreCase))
+            var symbolMatch = captured.Symbol.Length > 0
+                && string.Equals(instrument.Symbol, captured.Symbol, StringComparison.OrdinalIgnoreCase);
+            var conIdMatch = captured.ConId > 0 && instrument.ConId == captured.ConId;
+            if (!symbolMatch && !conIdMatch)
                 continue;
 
             Send(stream, IncomingMessage.ContractData, new ContractData
@@ -280,22 +287,52 @@ public sealed class FakeTwsServer : IDisposable
     private void OnSubscribe(NetworkStream stream, byte[] proto)
     {
         var request = SubscribeToGroupEventsRequest.Parser.ParseFrom(proto);
+        var reqId = request.HasReqId ? request.ReqId : -1;
         var group = request.HasGroupId ? request.GroupId : 0;
-        _activeGroup = group;
         lock (_gate)
-            Subscriptions.Add(group);
+        {
+            _subscriptionByRequest[reqId] = group;
+            Subscriptions.Add(new CapturedSubscription(reqId, group));
+        }
+
+        // Official callback: displayGroupUpdated fires once after subscribeToGroupEvents.
         Send(stream, IncomingMessage.DisplayGroupUpdated, new DisplayGroupUpdated
         {
-            ReqId = request.HasReqId ? request.ReqId : -1,
+            ReqId = reqId,
             ContractInfo = ""
         });
     }
 
-    private void OnUpdate(byte[] proto)
+    private void OnUnsubscribe(byte[] proto)
+    {
+        var request = UnsubscribeFromGroupEventsRequest.Parser.ParseFrom(proto);
+        var reqId = request.HasReqId ? request.ReqId : -1;
+        lock (_gate)
+            _subscriptionByRequest.Remove(reqId);
+    }
+
+    private void OnUpdate(NetworkStream stream, byte[] proto)
     {
         var request = UpdateDisplayGroupRequest.Parser.ParseFrom(proto);
+        var reqId = request.HasReqId ? request.ReqId : -1;
+        var info = request.HasContractInfo ? request.ContractInfo : "";
+        int group;
+        var applied = false;
         lock (_gate)
-            Updates.Add(new CapturedUpdate(_activeGroup, request.HasContractInfo ? request.ContractInfo : ""));
+        {
+            // The IB sample passes the subscribeToGroupEvents reqId into updateDisplayGroup.
+            applied = _subscriptionByRequest.TryGetValue(reqId, out group);
+            Updates.Add(new CapturedUpdate(reqId, applied ? group : 0, info, applied));
+        }
+
+        if (!applied)
+            return;
+
+        Send(stream, IncomingMessage.DisplayGroupUpdated, new DisplayGroupUpdated
+        {
+            ReqId = reqId,
+            ContractInfo = info
+        });
     }
 
     private void SendConnectAck(NetworkStream stream)
