@@ -160,7 +160,7 @@ TWS: **Global Configuration → API → Settings** (в русской TWS: Гл�
 
 ## Сборка
 
-Нужен .NET 8 SDK. На Windows:
+Нужен .NET 10 SDK. На Windows:
 
 ```bat
 dotnet test TickerLauncher.sln -c Release
