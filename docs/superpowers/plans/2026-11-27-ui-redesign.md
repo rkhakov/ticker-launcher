@@ -142,6 +142,8 @@ public void Resolves_theme(string? theme, bool systemIsDark, bool expectedLight)
 - [ ] **Шаг 4.** Полная проверка и смоук. Ожидание: всё зелёное, старые окна собираются и открываются (пока со старыми стилями).
 - [ ] **Шаг 5.** Коммит `Add WPF-UI 4.3.0 and Fluent theme manager`.
 
+**Фактические API WPF-UI 4.3.0 (сверено по Wpf.Ui.xml):** имена совпали с планом: `ApplicationThemeManager.Apply(ApplicationTheme, WindowBackdropType, bool updateAccent)`, `ApplicationAccentColorManager.Apply(Color, ApplicationTheme, ...)`, `ApplicationThemeManager.GetSystemTheme()` (возвращает `SystemTheme`), `ThemesDictionary`, `ControlsDictionary` (`Wpf.Ui.Markup`). Отличие: `Watch` не использует `SystemThemeWatcher.Watch`, потому что он перекрывает явный выбор dark/light и фиксированный акцент; вместо него `SystemEvents.UserPreferenceChanged` и повторный `Apply`, когда тема `system`. `Controls.xaml` не менялся: в нём уже только ключи, нужные старым окнам.
+
 ### Task 3: история с названием компании и биржей
 
 **Файлы:**

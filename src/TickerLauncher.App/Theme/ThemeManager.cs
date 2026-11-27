@@ -1,86 +1,131 @@
+using System.Windows;
 using System.Windows.Media;
+using Microsoft.Win32;
 using TickerLauncher.Core.Theme;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
+using Wpf.Ui.Markup;
 
 namespace TickerLauncher.App.Theme;
 
 public static class ThemeManager
 {
+    private static string? _currentTheme;
+
+    /// <summary>"light" is light, "dark" (and anything unknown or null) is dark, "system" follows Windows.</summary>
+    public static bool Resolve(string? theme, bool systemIsDark)
+    {
+        if (string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.Equals(theme, "system", StringComparison.OrdinalIgnoreCase))
+            return !systemIsDark;
+        return false;
+    }
+
+    public static void EnsureResources(System.Windows.Application app)
+    {
+        var merged = app.Resources.MergedDictionaries;
+        if (!merged.OfType<ThemesDictionary>().Any())
+            merged.Add(new ThemesDictionary { Theme = ApplicationTheme.Dark });
+        if (!merged.OfType<ControlsDictionary>().Any())
+            merged.Add(new ControlsDictionary());
+        if (!merged.Any(item => item.Source?.OriginalString.Contains("Controls.xaml", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            merged.Add(new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/TickerLauncher;component/Theme/Controls.xaml", UriKind.Absolute)
+            });
+        }
+    }
+
     public static void Apply(string? theme)
     {
-        var light = string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase);
-        if (light)
-            ApplyLight();
-        else
-            ApplyDark();
+        _currentTheme = theme;
+        var systemIsDark = ApplicationThemeManager.GetSystemTheme() != SystemTheme.Light;
+        var light = Resolve(theme, systemIsDark);
+        var appTheme = light ? ApplicationTheme.Light : ApplicationTheme.Dark;
 
+        ApplicationThemeManager.Apply(appTheme, WindowBackdropType.Mica, false);
+        ApplicationAccentColorManager.Apply(ToColor(UiPalette.Accent(light)), appTheme);
+
+        var surfaces = UiPalette.Surfaces(light);
+        Set("TextFillColorSecondaryBrush", surfaces["TextSecondary"]);
+        Set("TextFillColorTertiaryBrush", surfaces["TextTertiary"]);
+        Set("AppAccent", UiPalette.Accent(light));
+        Set("AppTextSecondary", surfaces["TextSecondary"]);
+        Set("AppTextTertiary", surfaces["TextTertiary"]);
+        Set("AppDanger", surfaces["Danger"]);
+        Set("AppSuccess", surfaces["Success"]);
+        Set("AppWarning", surfaces["Warning"]);
         for (var group = 1; group <= 7; group++)
         {
             Set("Group" + group, UiPalette.GroupFill(group));
             Set("Group" + group + "Text", UiPalette.GroupText(group));
         }
+
+        ApplyLegacy(light, surfaces);
     }
 
-    private static void ApplyDark()
+    /// <summary>
+    /// Re-applies the theme when Windows switches light/dark while the setting is "system".
+    /// SystemThemeWatcher is not used: it overrides an explicit dark or light choice and the fixed accent.
+    /// </summary>
+    public static void Watch(System.Windows.Window window)
     {
-        Set("Card", "#16161C");
-        Set("Section", "#1E1E26");
-        Set("CardBorder", "#3A3A46");
-        Set("Text", "#F4F4F6");
-        Set("Muted", "#C2C2CC");
-        Set("Accent", "#9EBBFF");
-        Set("Input", "#121218");
-        Set("InputBorder", "#4A4A58");
-        Set("Row", "#26262E");
-        Set("RowHover", "#34343E");
-        Set("RowSelected", "#2E3648");
-        Set("Danger", "#FFB4AA");
-        Set("Ok", "#8EE0B2");
-        Set("FocusRing", "#9EBBFF");
-        Set("ScrollTrack", "#16161C");
-        Set("ScrollThumb", "#5A5A68");
-        Set("ScrollThumbHover", "#8E8E9C");
-        Paint("Primary", "#2F5FE0", "#FFFFFF", "#244BB8", "#FFFFFF", "#1C3C96", "#FFFFFF", "#2A2A34", "#D0D0D8");
-        Paint("Secondary", "#2A2A34", "#F4F4F6", "#3A3A48", "#FFFFFF", "#23232C", "#F4F4F6", "#222228", "#C8C8D2");
+        void OnPreferenceChanged(object? sender, UserPreferenceChangedEventArgs args)
+        {
+            if (args.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle))
+                return;
+            if (!string.Equals(_currentTheme, "system", StringComparison.OrdinalIgnoreCase))
+                return;
+            window.Dispatcher.BeginInvoke(() => Apply(_currentTheme));
+        }
+
+        SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
+        window.Closed += (_, _) => SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
     }
 
-    private static void ApplyLight()
+    // Keys used by the old windows until tasks 5-9 replace them; task 10 deletes this.
+    private static void ApplyLegacy(bool light, IReadOnlyDictionary<string, string> surfaces)
     {
-        Set("Card", "#F7F6F3");
-        Set("Section", "#FFFFFF");
-        Set("CardBorder", "#D9D4CB");
-        Set("Text", "#1A1A1E");
-        Set("Muted", "#3E3E48");
-        Set("Accent", "#1E4FCC");
-        Set("Input", "#FFFFFF");
-        Set("InputBorder", "#B7B3AA");
-        Set("Row", "#F1EFEA");
-        Set("RowHover", "#E7E4DC");
-        Set("RowSelected", "#E4EAF6");
-        Set("Danger", "#9F1C14");
-        Set("Ok", "#0E7A43");
-        Set("FocusRing", "#1E4FCC");
-        Set("ScrollTrack", "#F7F6F3");
-        Set("ScrollThumb", "#B7B3AA");
-        Set("ScrollThumbHover", "#8E8A82");
-        Paint("Primary", "#1E4FCC", "#FFFFFF", "#173E9E", "#FFFFFF", "#12307A", "#FFFFFF", "#E6E6EC", "#3A3A44");
-        Paint("Secondary", "#FFFFFF", "#1A1A1E", "#E4EAF6", "#1A1A1E", "#D4DEF2", "#1A1A1E", "#E6E6EC", "#3A3A44");
+        var accent = UiPalette.Accent(light);
+        Set("Card", surfaces["Background"]);
+        Set("Section", surfaces["Card"]);
+        Set("CardBorder", surfaces["Divider"]);
+        Set("Text", surfaces["Text"]);
+        Set("Muted", surfaces["TextSecondary"]);
+        Set("Accent", accent);
+        Set("Input", surfaces["Card"]);
+        Set("InputBorder", surfaces["TextTertiary"]);
+        Set("Row", surfaces["Card"]);
+        Set("RowHover", surfaces["CardHover"]);
+        Set("RowSelected", light ? "#DCEBF8" : "#1F3A4D");
+        Set("Danger", surfaces["Danger"]);
+        Set("Ok", surfaces["Success"]);
+        Set("FocusRing", accent);
+        Set("ScrollTrack", surfaces["Background"]);
+        Set("ScrollThumb", surfaces["TextTertiary"]);
+        Set("ScrollThumbHover", surfaces["TextSecondary"]);
+
+        var states = UiPalette.ButtonStates(light).Concat(UiPalette.DisabledStates(light)).ToDictionary(pair => pair.State);
+        Paint("Primary", "primary", states);
+        Paint("Secondary", "secondary", states);
     }
 
-    private static void Paint(string name, string bg, string fg, string hoverBg, string hoverFg, string pressedBg, string pressedFg, string disabledBg, string disabledFg)
+    private static void Paint(string name, string prefix, Dictionary<string, UiPalette.Pair> states)
     {
-        Set(name + "Bg", bg);
-        Set(name + "Fg", fg);
-        Set(name + "HoverBg", hoverBg);
-        Set(name + "HoverFg", hoverFg);
-        Set(name + "PressedBg", pressedBg);
-        Set(name + "PressedFg", pressedFg);
-        Set(name + "DisabledBg", disabledBg);
-        Set(name + "DisabledFg", disabledFg);
+        foreach (var (suffix, state) in new[] { ("", ""), ("Hover", "-hover"), ("Pressed", "-pressed"), ("Disabled", "-disabled") })
+        {
+            var pair = states[prefix + state];
+            Set(name + suffix + "Bg", pair.Background);
+            Set(name + suffix + "Fg", pair.Foreground);
+        }
     }
+
+    private static System.Windows.Media.Color ToColor(string hex) => (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
 
     private static void Set(string key, string hex)
     {
-        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
-        System.Windows.Application.Current.Resources[key] = new SolidColorBrush(color);
+        System.Windows.Application.Current.Resources[key] = new SolidColorBrush(ToColor(hex));
     }
 }

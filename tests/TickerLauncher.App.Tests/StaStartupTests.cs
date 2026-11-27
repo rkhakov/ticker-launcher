@@ -65,13 +65,7 @@ public class StaStartupTests
             try
             {
                 var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                if (!app.Resources.MergedDictionaries.OfType<ResourceDictionary>().Any(item => item.Source?.OriginalString.Contains("Controls.xaml", StringComparison.OrdinalIgnoreCase) == true))
-                {
-                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                    {
-                        Source = new Uri("pack://application:,,,/TickerLauncher;component/Theme/Controls.xaml", UriKind.Absolute)
-                    });
-                }
+                ThemeManager.EnsureResources(app);
 
                 var dir = Path.Combine(Path.GetTempPath(), "tl-sta-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(dir);
