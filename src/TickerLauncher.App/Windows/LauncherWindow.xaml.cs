@@ -2,8 +2,10 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using TickerLauncher.App.Native;
 using TickerLauncher.Core.History;
 using TickerLauncher.Core.Text;
@@ -21,6 +23,8 @@ public partial class LauncherWindow : Window
     private bool _busy;
     private DateTime _openedUtc;
     private bool _acceptDeactivate;
+    private bool _closing;
+    private int _closeVersion;
 
     public LauncherWindow(AppHost host)
     {
@@ -35,7 +39,13 @@ public partial class LauncherWindow : Window
     public void Open(IntPtr previousForeground)
     {
         _host.Log.Info("popup show attempt previous=" + previousForeground);
-        _previous = previousForeground;
+        // Cancels a close that is still waiting for its transparent frame.
+        _closeVersion++;
+        _closing = false;
+        // The hotkey pressed while the popup is in front reports the popup itself. Focus must
+        // still go back to the window that was active before it.
+        if (previousForeground != new WindowInteropHelper(this).Handle)
+            _previous = previousForeground;
         _openedUtc = DateTime.UtcNow;
         _acceptDeactivate = false;
         _session = new SuggestionSession(_host.History, _host.Settings.DisplayGroup);
@@ -50,6 +60,10 @@ public partial class LauncherWindow : Window
         UpdateLayout();
         PositionOnActiveMonitor();
         Activate();
+        // Activate raises no Activated for a window that is already active (the hotkey pressed twice),
+        // so OnActivated would never re-enable closing on deactivate.
+        if (IsActive)
+            Dispatcher.BeginInvoke(() => _acceptDeactivate = true);
         Input.Focus();
         Keyboard.Focus(Input);
         AnimateIn();
@@ -81,11 +95,27 @@ public partial class LauncherWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        NativeWin.HideFromAltTab(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        NativeWin.HideFromAltTab(new WindowInteropHelper(this).Handle);
     }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _closeVersion++; // a pending close has nothing left to hide
+        base.OnClosed(e);
+    }
+
+    /// <summary>The window that gets focus back when the popup closes.</summary>
+    internal IntPtr ReturnFocusTo => _previous;
 
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (_closing)
+        {
+            // Closing: the popup is already transparent and focus is on its way back.
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
@@ -139,6 +169,9 @@ public partial class LauncherWindow : Window
 
     private void OnSuggestionClick(object sender, MouseButtonEventArgs e)
     {
+        if (_closing)
+            return;
+
         var element = e.OriginalSource as FrameworkElement;
         while (element != null && element.DataContext is not SuggestionRow)
             element = VisualTreeHelper.GetParent(element) as FrameworkElement;
@@ -200,7 +233,7 @@ public partial class LauncherWindow : Window
 
     private void OnDeactivated(object sender, EventArgs e)
     {
-        if (!_acceptDeactivate || !IsVisible)
+        if (!_acceptDeactivate || !IsVisible || _closing)
             return;
         if (DateTime.UtcNow - _openedUtc < TimeSpan.FromMilliseconds(200))
             return;
@@ -208,10 +241,53 @@ public partial class LauncherWindow : Window
         ClosePopup();
     }
 
+    // The window is layered (AllowsTransparency), and Show puts its last rendered frame back on screen
+    // until WPF renders a new one. So the content goes transparent first and the window hides only
+    // after that frame was rendered; otherwise the previous popup flashes for a frame on the next open.
+    // Focus goes back at once: the hotkey pressed meanwhile then sees the right foreground window.
     private void ClosePopup()
     {
-        Hide();
+        if (!IsVisible || _closing)
+            return;
+
+        _closing = true;
+        var close = ++_closeVersion;
+        Shell.BeginAnimation(OpacityProperty, null);
+        Shell.Opacity = 0;
         NativeWin.RestoreForeground(_previous);
+
+        var frames = 0;
+        var finished = false;
+        // If WPF renders nothing (the desktop is locked, say), the popup still hides; the next open
+        // may then flash the old frame once, as it did before this wait existed.
+        var fallback = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        void OnRendering(object? sender, EventArgs e)
+        {
+            // The first callback renders the transparent content, the second comes a frame later.
+            if (++frames >= 2)
+                Finish();
+        }
+
+        void Finish()
+        {
+            if (finished)
+                return;
+            finished = true;
+            CompositionTarget.Rendering -= OnRendering;
+            fallback.Stop();
+            // Out of the render callback: hiding runs App's IsVisibleChanged handlers (update restart).
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (close != _closeVersion)
+                    return;
+                _closing = false;
+                Hide();
+            });
+        }
+
+        fallback.Tick += (_, _) => Finish();
+        CompositionTarget.Rendering += OnRendering;
+        fallback.Start();
     }
 
     private void RefreshSuggestions()
