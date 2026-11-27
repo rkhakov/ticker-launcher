@@ -57,6 +57,13 @@ internal sealed class TrayController : IDisposable
         _restartItem.Click += OnRestartClick;
     }
 
+    public void ClearRestart()
+    {
+        _restartItem.Visible = false;
+        _restartItem.Tag = null;
+        _restartItem.Click -= OnRestartClick;
+    }
+
     private void OnRestartClick(object? sender, EventArgs e)
     {
         if (_restartItem.Tag is Action restart)

@@ -86,18 +86,31 @@ public sealed class TickerHistory
         }
     }
 
+    /// <summary>The last error from writing the history file, or null after a successful write.</summary>
+    public Exception? LastSaveError { get; private set; }
+
     private void Save()
     {
         if (string.IsNullOrEmpty(_path))
             return;
 
-        var directory = Path.GetDirectoryName(_path);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
+        // History is a convenience. A locked or read-only file (OneDrive sync, antivirus)
+        // must not turn a successful ticker switch into an error for the user.
+        try
+        {
+            var directory = Path.GetDirectoryName(_path);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
 
-        var temporary = _path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(_items, Json));
-        File.Move(temporary, _path, overwrite: true);
+            var temporary = _path + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(_items, Json));
+            File.Move(temporary, _path, overwrite: true);
+            LastSaveError = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LastSaveError = ex;
+        }
     }
 
     private static string Compact(string? value)

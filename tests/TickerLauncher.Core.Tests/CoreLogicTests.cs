@@ -284,6 +284,79 @@ public class CoreLogicTests
         }
     }
 
+    [Theory]
+    [InlineData("http://updates.example/feed")]
+    [InlineData("ftp://updates.example/feed")]
+    [InlineData("https://user:secret@updates.example/feed")]
+    [InlineData("relative\\feed")]
+    public void Update_override_rejects_insecure_or_ambiguous_sources(string value)
+    {
+        Assert.False(UpdateFeed.IsAcceptableOverride(value));
+        Assert.Equal(UpdateFeed.DefaultRepoUrl, UpdateFeed.Resolve(null, value));
+    }
+
+    [Fact]
+    public void Update_override_accepts_local_folders_and_https()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "tl-feed");
+        Assert.Equal(folder, UpdateFeed.Resolve(null, folder));
+        Assert.Equal("https://updates.example/feed", UpdateFeed.Resolve(null, " https://updates.example/feed "));
+        Assert.True(UpdateFeed.IsAcceptableOverride(new Uri(folder).AbsoluteUri));
+    }
+
+    [Fact]
+    public void History_survives_a_locked_file()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "tl-history-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "history.json");
+        try
+        {
+            var history = new TickerHistory(10, path);
+            history.Remember("AAPL");
+            Assert.Null(history.LastSaveError);
+
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                history.Remember("MSFT");
+                Assert.NotNull(history.LastSaveError);
+            }
+
+            Assert.Equal(["MSFT", "AAPL"], history.Items);
+            history.Remember("IBM");
+            Assert.Null(history.LastSaveError);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Log_survives_a_locked_file()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "tl-log-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "app.log");
+        try
+        {
+            using var log = new RollingFileLog(path, maxBytes: 256, maxFiles: 2);
+            log.Info("first");
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                for (var index = 0; index < 20; index++)
+                    log.Info("while locked " + index);
+            }
+
+            Assert.True(log.WriteFailures > 0);
+            log.Info("after unlock");
+            Assert.Contains("after unlock", File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Update_feed_uses_the_private_repo_and_requires_a_token()
     {

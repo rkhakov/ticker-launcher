@@ -134,15 +134,22 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        var hotkeyError = _host.Apply(settings, string.IsNullOrWhiteSpace(typed) ? null : typed);
+        var result = _host.Apply(settings, string.IsNullOrWhiteSpace(typed) ? null : typed);
+        if (!result.Saved)
+        {
+            // Nothing was applied. Keep the typed token so the user does not lose it.
+            Message.Foreground = BrushOf("Danger");
+            Message.Text = result.Warning;
+            return;
+        }
+
         UpdateTokenBox.Password = "";
         RefreshTokenHint();
-        ThemeManager.Apply(settings.Theme);
         RefreshGroups();
-        Message.Foreground = BrushOf("Text");
-        Message.Text = string.IsNullOrEmpty(hotkeyError)
+        Message.Foreground = string.IsNullOrEmpty(result.Warning) ? BrushOf("Text") : BrushOf("Danger");
+        Message.Text = string.IsNullOrEmpty(result.Warning)
             ? "Сохранено. Горячая клавиша и порт применяются сразу."
-            : "Сохранено, но горячая клавиша не включилась: " + hotkeyError;
+            : "Сохранено, но не всё применилось: " + result.Warning;
     }
 
     private async void OnSelfTest(object sender, RoutedEventArgs e)
@@ -201,8 +208,15 @@ public partial class SettingsWindow : Window
     {
         UpdateTokenBox.Password = "";
         var copy = _host.Settings.Clone();
-        _host.Apply(copy, "");
+        var result = _host.Apply(copy, "");
         RefreshTokenHint();
+        if (!result.Saved)
+        {
+            Message.Foreground = BrushOf("Danger");
+            Message.Text = "Токен не удалён. " + result.Warning;
+            return;
+        }
+
         Message.Foreground = BrushOf("Text");
         Message.Text = "Токен удалён. Проверки обновлений остановлены.";
     }

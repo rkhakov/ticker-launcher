@@ -417,7 +417,23 @@ public sealed class TwConnection : IAsyncDisposable
             while (link.Socket.IsConnected())
             {
                 link.Signal.waitForSignal();
-                reader.processMsgs();
+                try
+                {
+                    reader.processMsgs();
+                }
+                catch (Exception ex)
+                {
+                    // EReader.processMsgs has no handler of its own. An exception from an
+                    // EWrapper callback on this background thread would end the process.
+                    try
+                    {
+                        ApiTrace?.Invoke("tws pump: " + ex);
+                    }
+                    catch
+                    {
+                        // Logging must not take the pump down either.
+                    }
+                }
             }
         })
         {
@@ -685,12 +701,14 @@ public sealed class TwConnection : IAsyncDisposable
 
         private async Task<GroupSub> EnsureSubscribedAsync(int group, TimeSpan timeout, CancellationToken cancellationToken)
         {
-            if (_subs.TryGetValue(group, out var existing))
-                return existing;
-
             var reqId = NextRequestId();
             var sub = new GroupSub(group, reqId);
-            _subs[group] = sub;
+            lock (_subs)
+            {
+                if (_subs.TryGetValue(group, out var existing))
+                    return existing;
+                _subs[group] = sub;
+            }
             var updated = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             _nextUpdate[reqId] = updated;
             var errors = ArmError(reqId);
@@ -703,13 +721,13 @@ public sealed class TwConnection : IAsyncDisposable
             _nextUpdate.TryRemove(reqId, out _);
             if (completed == errors.Task)
             {
-                _subs.Remove(group);
+                RemoveSub(group, sub);
                 throw new LaunchFailedException(LaunchError.Api, errors.Task.Result.Message);
             }
 
             if (completed != updated.Task)
             {
-                _subs.Remove(group);
+                RemoveSub(group, sub);
                 throw new LaunchFailedException(LaunchError.Timeout, $"subscribeToGroupEvents({reqId}, {group}) timed out");
             }
 
@@ -844,14 +862,44 @@ public sealed class TwConnection : IAsyncDisposable
             return [];
         }
 
+        private void RemoveSub(int group, GroupSub sub)
+        {
+            lock (_subs)
+            {
+                if (_subs.TryGetValue(group, out var current) && ReferenceEquals(current, sub))
+                    _subs.Remove(group);
+            }
+        }
+
         private void Publish()
         {
-            var rows = _subs.Values
-                .OrderBy(item => item.GroupId)
-                .Select(item => new DisplayGroupRow(item.GroupId, item.ContractInfo, item.Symbol))
-                .ToList();
-            GroupsPublished?.Invoke(rows);
+            // _subs is written from pool threads (EnsureSubscribedAsync) and read here on the
+            // TWS pump thread. Snapshot under the lock so enumeration never races a write.
+            List<DisplayGroupRow> rows;
+            long version;
+            lock (_subs)
+            {
+                rows = _subs.Values
+                    .OrderBy(item => item.GroupId)
+                    .Select(item => new DisplayGroupRow(item.GroupId, item.ContractInfo, item.Symbol))
+                    .ToList();
+                version = ++_snapshotVersion;
+            }
+
+            // Two threads can publish at once. Drop a snapshot that is older than the one
+            // already delivered, so a stale list never overwrites a newer one.
+            lock (_publishGate)
+            {
+                if (version <= _publishedVersion)
+                    return;
+                _publishedVersion = version;
+                GroupsPublished?.Invoke(rows);
+            }
         }
+
+        private readonly object _publishGate = new();
+        private long _snapshotVersion;
+        private long _publishedVersion;
 
         private static bool TryParseConId(string contractInfo, out int conId)
         {

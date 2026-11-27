@@ -19,6 +19,8 @@ public sealed class AppUpdate : IDisposable
     private readonly RollingFileLog _log;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
+    private readonly object _sync = new();
+    private bool _configured;
     private UpdateManager? _manager;
     private UpdateInfo? _pending;
     private string? _token;
@@ -34,12 +36,33 @@ public sealed class AppUpdate : IDisposable
 
     public event Action<string>? Note;
 
+    /// <summary>Raised when a downloaded update is dropped because the feed or token changed.</summary>
+    public event Action? PendingCleared;
+
     public void Configure(AppSettings settings, string? token)
     {
-        _feed = UpdateFeed.Resolve(settings.UpdateUrl, Environment.GetEnvironmentVariable("TICKERLAUNCHER_UPDATE_URL"));
-        _token = UpdateFeed.NormalizeToken(Environment.GetEnvironmentVariable("TICKERLAUNCHER_UPDATE_TOKEN"))
+        var feed = UpdateFeed.Resolve(settings.UpdateUrl, Environment.GetEnvironmentVariable("TICKERLAUNCHER_UPDATE_URL"));
+        var normalizedToken = UpdateFeed.NormalizeToken(Environment.GetEnvironmentVariable("TICKERLAUNCHER_UPDATE_TOKEN"))
             ?? UpdateFeed.NormalizeToken(token);
-        ReplaceManager();
+
+        bool hadPending;
+        lock (_sync)
+        {
+            // Saving unrelated settings (theme, port) must not forget an update that is
+            // already downloaded. Rebuild the manager only when the source really changed.
+            if (_configured && string.Equals(feed, _feed, StringComparison.Ordinal)
+                && string.Equals(normalizedToken, _token, StringComparison.Ordinal))
+                return;
+
+            _configured = true;
+            _feed = feed;
+            _token = normalizedToken;
+            hadPending = _pending != null;
+            ReplaceManager();
+        }
+
+        if (hadPending)
+            PendingCleared?.Invoke();
     }
 
     public void Start()
@@ -49,13 +72,26 @@ public sealed class AppUpdate : IDisposable
 
     public Task CheckNowAsync() => CheckAsync(userInitiated: true, _stop.Token);
 
-    public void ApplyAndRestart()
+    /// <summary>Returns false when there is nothing downloaded to apply.</summary>
+    public bool ApplyAndRestart()
     {
-        var manager = _manager;
-        if (manager == null || _pending == null)
-            return;
+        UpdateManager? manager;
+        UpdateInfo? pending;
+        lock (_sync)
+        {
+            manager = _manager;
+            pending = _pending;
+        }
+
+        if (manager == null || pending == null)
+        {
+            _log.Info("update apply skipped: nothing downloaded");
+            return false;
+        }
+
         _log.Info("update apply " + PendingVersion);
-        manager.ApplyUpdatesAndRestart(_pending);
+        manager.ApplyUpdatesAndRestart(pending);
+        return true;
     }
 
     public void Dispose()
@@ -122,7 +158,9 @@ public sealed class AppUpdate : IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var manager = _manager;
+            UpdateManager? manager;
+            lock (_sync)
+                manager = _manager;
             if (manager == null)
             {
                 if (userInitiated)
@@ -153,8 +191,20 @@ public sealed class AppUpdate : IDisposable
 
             var version = info.TargetFullRelease.Version.ToString();
             await manager.DownloadUpdatesAsync(info).ConfigureAwait(false);
-            _pending = info;
-            PendingVersion = version;
+            lock (_sync)
+            {
+                // The feed or token changed while this download ran. The package belongs
+                // to a manager that is gone, so do not offer it.
+                if (!ReferenceEquals(manager, _manager))
+                {
+                    _log.Info("update download discarded: source changed");
+                    return;
+                }
+
+                _pending = info;
+                PendingVersion = version;
+            }
+
             _log.Info(DownloadedLog + " " + version);
             Ready?.Invoke(version);
         }

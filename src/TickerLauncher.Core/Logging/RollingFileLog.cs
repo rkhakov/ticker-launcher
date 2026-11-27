@@ -44,10 +44,33 @@ public sealed class RollingFileLog : IDisposable
         {
             if (_disposed)
                 return;
-            RollIfNeeded(line.Length);
-            File.AppendAllText(_path, line);
+
+            // Callers include the TWS pump thread, where an exception ends the process.
+            // A lost log line is acceptable; a crash because the file is locked is not.
+            try
+            {
+                RollIfNeeded(line.Length);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Another process (a second instance, antivirus) holds the file. Keep appending.
+            }
+
+            try
+            {
+                using var stream = new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                using var writer = new StreamWriter(stream);
+                writer.Write(line);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                WriteFailures++;
+            }
         }
     }
+
+    /// <summary>Lines dropped because the file could not be written.</summary>
+    public int WriteFailures { get; private set; }
 
     public void Dispose()
     {

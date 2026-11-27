@@ -12,7 +12,9 @@ public static class UpdateFeed
 
     public static string Resolve(string? configured, string? environmentOverride)
     {
-        if (!string.IsNullOrWhiteSpace(environmentOverride))
+        // Velopack applies whatever the feed serves, unsigned. An override is honoured only
+        // for a local folder (CI lab feed) or https without credentials, never plain http.
+        if (!string.IsNullOrWhiteSpace(environmentOverride) && IsAcceptableOverride(environmentOverride))
             return environmentOverride.Trim();
 
         if (string.IsNullOrWhiteSpace(configured) || !IsAcceptableFeed(configured))
@@ -30,6 +32,26 @@ public static class UpdateFeed
         if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             return false;
         return string.IsNullOrEmpty(uri.UserInfo);
+    }
+
+    /// <summary>
+    /// TICKERLAUNCHER_UPDATE_URL may point at a local folder or file:// path, or at an
+    /// https URL that passes <see cref="IsAcceptableFeed"/>. Anything else is ignored.
+    /// </summary>
+    public static bool IsAcceptableOverride(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+        var trimmed = value.Trim();
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            if (uri.IsFile)
+                return uri.IsUnc || Path.IsPathFullyQualified(uri.LocalPath);
+            return IsAcceptableFeed(trimmed);
+        }
+
+        return Path.IsPathFullyQualified(trimmed);
     }
 
     public static bool IsGitHubRepository(string url)

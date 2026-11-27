@@ -1,3 +1,4 @@
+using System.IO;
 using TickerLauncher.App.Native;
 using TickerLauncher.App.Updates;
 using TickerLauncher.Core.Updates;
@@ -54,6 +55,8 @@ public sealed class AppHost
         if (result.Ok)
         {
             History.Remember(result.Symbol);
+            if (History.LastSaveError is { } historyError)
+                Log.Error("history save: " + historyError.Message);
             Log.Info($"group {result.Group} {result.ContractInfo} confirmed={result.Confirmed}");
         }
         else
@@ -64,7 +67,12 @@ public sealed class AppHost
         return result;
     }
 
-    public string Apply(AppSettings settings, string? tokenChange = null)
+    /// <summary>
+    /// Saves and applies settings. If the file cannot be written, nothing changes and
+    /// <see cref="SettingsApplyResult.Saved"/> is false. After a successful save every
+    /// step still runs; a step that fails (autostart, hotkey) becomes a warning.
+    /// </summary>
+    public SettingsApplyResult Apply(AppSettings settings, string? tokenChange = null)
     {
         if (tokenChange != null)
         {
@@ -74,10 +82,18 @@ public sealed class AppHost
 
         settings.UpdateToken = null;
         var normalized = SettingsValidator.Normalize(settings);
-        Store.Save(normalized);
-        History.SetCapacity(normalized.HistorySize);
-        ThemeManager.Apply(normalized.Theme);
-        Autostart.Apply(normalized.Autostart);
+        try
+        {
+            Store.Save(normalized);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("settings save: " + ex.Message);
+            return new SettingsApplyResult(false, "Не удалось записать файл настроек: " + ex.Message);
+        }
+
+        // The file now holds the new values. Switch the running app over before the steps
+        // that can fail, so memory and disk never disagree.
         Settings = normalized;
         Connection.UpdateOptions(new TwConnectionOptions
         {
@@ -90,10 +106,32 @@ public sealed class AppHost
             UpdateSettle = TimeSpan.FromMilliseconds(250)
         });
 
-        if (!HotkeyParser.TryParse(normalized.Hotkey, out var chord, out _))
-            return "Некорректная горячая клавиша";
+        var warnings = new List<string>();
+        History.SetCapacity(normalized.HistorySize);
+        Try(warnings, "тема", () => ThemeManager.Apply(normalized.Theme));
+        Try(warnings, "автозапуск", () => Autostart.Apply(normalized.Autostart));
+        Try(warnings, "обновления", () => SettingsChanged?.Invoke(normalized));
 
-        SettingsChanged?.Invoke(normalized);
-        return _hotkey.TryApply(chord, out var error) ? "" : error;
+        if (!HotkeyParser.TryParse(normalized.Hotkey, out var chord, out _))
+            warnings.Add("горячая клавиша не распознана");
+        else if (!_hotkey.TryApply(chord, out var hotkeyError))
+            warnings.Add("горячая клавиша не включилась: " + hotkeyError);
+
+        return new SettingsApplyResult(true, string.Join("; ", warnings));
+    }
+
+    private void Try(List<string> warnings, string step, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("settings " + step + ": " + ex);
+            warnings.Add(step + ": " + ex.Message);
+        }
     }
 }
+
+public sealed record SettingsApplyResult(bool Saved, string Warning);

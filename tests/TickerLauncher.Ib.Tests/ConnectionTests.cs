@@ -40,6 +40,26 @@ public class ConnectionTests
     }
 
     [Fact]
+    public async Task Concurrent_launches_into_new_groups_do_not_break_the_link()
+    {
+        // Only group 1 exists at connect, so every launch below subscribes a new group
+        // (writes the subscription map) while the pump thread publishes group updates.
+        using var server = new FakeTwsServer(Catalog(), groups: "1");
+        await using var connection = Connection(server.Port);
+        connection.Start();
+        Assert.True(await Until(() => connection.State == LinkState.Connected));
+
+        var launches = Enumerable.Range(2, 6)
+            .Select(group => Task.Run(() => connection.LaunchAsync(group + (group % 2 == 0 ? " aapl" : " msft"))))
+            .ToArray();
+        var results = await Task.WhenAll(launches);
+
+        Assert.All(results, result => Assert.True(result.Ok, result.Message));
+        Assert.Equal(LinkState.Connected, connection.State);
+        Assert.Equal(Enumerable.Range(1, 7), connection.DisplayGroups.Select(row => row.GroupId));
+    }
+
+    [Fact]
     public async Task Ambiguous_symbol_picks_primary_stock_and_group_prefix()
     {
         using var server = new FakeTwsServer(Catalog());

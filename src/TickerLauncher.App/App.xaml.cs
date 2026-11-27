@@ -181,7 +181,7 @@ public partial class App : System.Windows.Application
                 if (_restartWhenPopupCloses)
                 {
                     _restartWhenPopupCloses = false;
-                    _updates?.ApplyAndRestart();
+                    RestartForUpdate();
                     return;
                 }
 
@@ -257,6 +257,7 @@ public partial class App : System.Windows.Application
             _updates = new AppUpdate(_log);
             _updates.Configure(settings, TokenVault.Unprotect(settings.UpdateTokenProtected));
             _updates.Ready += version => Dispatcher.BeginInvoke(() => OnUpdateReady(version));
+            _updates.PendingCleared += () => Dispatcher.BeginInvoke(OnUpdateCleared);
             _updates.Note += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message, info: true));
             _updates.Start();
         }
@@ -443,6 +444,14 @@ public partial class App : System.Windows.Application
             _updateNoticeDeferred = true;
     }
 
+    private void OnUpdateCleared()
+    {
+        _pendingUpdate = null;
+        _updateNoticeDeferred = false;
+        _restartWhenPopupCloses = false;
+        _tray?.ClearRestart();
+    }
+
     private void OnBalloonClicked()
     {
         if (_pendingUpdate != null)
@@ -457,7 +466,11 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _updates?.ApplyAndRestart();
+        if (_updates != null && !_updates.ApplyAndRestart())
+        {
+            OnUpdateCleared();
+            _tray?.Balloon("Скачанное обновление больше не доступно. Проверьте обновления ещё раз.", info: true);
+        }
     }
 
     private void CheckUpdates()
