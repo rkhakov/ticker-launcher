@@ -80,7 +80,7 @@ public class StaStartupTests
                     new RollingFileLog(Path.Combine(dir, "log.txt")),
                     new TwConnection(new TwConnectionOptions { Port = 1, ConnectTimeout = TimeSpan.FromMilliseconds(200) }),
                     new TickerLauncher.App.Native.GlobalHotkey());
-                host.History.Remember("AAPL");
+                host.History.Remember("AAPL", "Apple Inc.", "NASDAQ");
                 host.History.Remember("AMD");
                 ThemeManager.Apply("dark");
                 var launcher = new LauncherWindow(host);
@@ -139,9 +139,47 @@ public class StaStartupTests
         settings.UpdateLayout();
         Save(settings, Path.Combine(directory, "settings-" + theme + "-hover.png"));
         var input = (System.Windows.Controls.TextBox)launcher.FindName("Input");
+        // Same state for both themes: "A" typed, then one ↓ highlights the first row.
+        input.Text = "";
         input.Text = "A";
+        PressKey(input, System.Windows.Input.Key.Down);
         launcher.UpdateLayout();
+        var name = FindVisibleText(launcher, "Apple Inc.");
+        var footer = FindVisibleText(launcher, "Нет соединения с TWS");
+        if (footer.TranslatePoint(new System.Windows.Point(), launcher).Y <= name.TranslatePoint(new System.Windows.Point(), launcher).Y)
+            throw new InvalidOperationException("connection status is not below the suggestions");
         Save(launcher, Path.Combine(directory, "popup-" + theme + ".png"));
+    }
+
+    private static void PressKey(System.Windows.Controls.TextBox target, System.Windows.Input.Key key)
+    {
+        var source = PresentationSource.FromVisual(target) ?? throw new InvalidOperationException("input has no presentation source");
+        target.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key)
+        {
+            RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent
+        });
+    }
+
+    private static System.Windows.Controls.TextBlock FindVisibleText(DependencyObject root, string text)
+    {
+        var found = FindTextOrNull(root, text);
+        if (found == null || !found.IsVisible)
+            throw new InvalidOperationException("visible text not found: " + text);
+        return found;
+    }
+
+    private static System.Windows.Controls.TextBlock? FindTextOrNull(DependencyObject root, string text)
+    {
+        if (root is System.Windows.Controls.TextBlock block && block.Text == text)
+            return block;
+        for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var found = FindTextOrNull(System.Windows.Media.VisualTreeHelper.GetChild(root, index), text);
+            if (found != null)
+                return found;
+        }
+
+        return null;
     }
 
     private static System.Windows.Controls.Button FindButton(DependencyObject root, string content)

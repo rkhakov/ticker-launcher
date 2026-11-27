@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -5,7 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using TickerLauncher.App.Native;
 using TickerLauncher.Core.History;
-using TickerLauncher.Core.Theme;
+using TickerLauncher.Core.Text;
 using TickerLauncher.Core.Ticker;
 using TickerLauncher.Ib;
 
@@ -27,6 +28,7 @@ public partial class LauncherWindow : Window
         _session = new SuggestionSession(host.History, host.Settings.DisplayGroup);
         InitializeComponent();
         Shell.RenderTransform = new TranslateTransform(0, 12);
+        UpdateStatus();
         _host.Connection.StateChanged += _ => Dispatcher.BeginInvoke(UpdateStatus);
     }
 
@@ -223,15 +225,19 @@ public partial class LauncherWindow : Window
             if (specified && TickerParser.TryParse(Input.Text, group, out var parsed, out _))
                 group = parsed.DisplayGroup;
             var shown = TickerParser.WithGroupPrefix(group, specified, symbol);
-            rows.Add(new SuggestionRow(shown, index == _session.SelectedIndex));
+            var entry = _host.History.Find(symbol);
+            rows.Add(new SuggestionRow(shown, entry?.Name ?? "", entry?.Exchange ?? "", index == _session.SelectedIndex));
         }
 
         Suggestions.ItemsSource = rows;
-        Placeholder.Visibility = string.IsNullOrEmpty(Input.Text) ? Visibility.Visible : Visibility.Collapsed;
-        var target = TickerParser.PeekGroup(Input.Text, _host.Settings.DisplayGroup);
-        GroupChip.Background = Frozen(UiPalette.GroupFill(target));
-        GroupChipText.Foreground = Frozen(UiPalette.GroupText(target));
-        GroupChipText.Text = "Группа " + target.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var empty = string.IsNullOrEmpty(Input.Text);
+        Placeholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        RecentHeader.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        ListSection.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var target = TickerParser.PeekGroup(Input.Text, _host.Settings.DisplayGroup).ToString(CultureInfo.InvariantCulture);
+        GroupChip.SetResourceReference(Border.BackgroundProperty, "Group" + target);
+        GroupChipText.SetResourceReference(TextBlock.ForegroundProperty, "Group" + target + "Text");
+        GroupChipText.Text = "Группа " + target;
     }
 
     private void SetError(string text)
@@ -239,17 +245,10 @@ public partial class LauncherWindow : Window
         ErrorLine.Text = text;
         var visible = !string.IsNullOrEmpty(text);
         ErrorLine.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        Shell.BorderBrush = visible
-            ? TryFindResource("Danger") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.IndianRed
-            : TryFindResource("CardBorder") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Transparent;
-        Shell.BorderThickness = new Thickness(visible ? 2 : 1);
-    }
-
-    private static SolidColorBrush Frozen(string hex)
-    {
-        var brush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
-        brush.Freeze();
-        return brush;
+        if (visible)
+            InputFrame.SetResourceReference(Border.BorderBrushProperty, "AppDanger");
+        else
+            InputFrame.BorderBrush = System.Windows.Media.Brushes.Transparent;
     }
 
     private static bool GroupSpecified(string text) =>
@@ -257,12 +256,11 @@ public partial class LauncherWindow : Window
 
     private void UpdateStatus()
     {
-        StatusLine.Text = _host.Connection.State switch
-        {
-            TickerLauncher.Ib.LinkState.Connected => "TWS подключена",
-            TickerLauncher.Ib.LinkState.Connecting => "Подключение к TWS…",
-            _ => "Нет соединения с TWS"
-        };
+        var state = _host.Connection.State;
+        var connected = state == TickerLauncher.Ib.LinkState.Connected;
+        var connecting = state == TickerLauncher.Ib.LinkState.Connecting;
+        StatusLine.Text = ConnectionText.Footer(connected, connecting, _host.Settings.Port);
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, connected ? "AppSuccess" : connecting ? "AppWarning" : "AppDanger");
     }
 
     private void PositionOnActiveMonitor()
@@ -278,5 +276,5 @@ public partial class LauncherWindow : Window
         Top = bounds.Top / scaleY + bounds.Height / scaleY * 0.22;
     }
 
-    private sealed record SuggestionRow(string Text, bool Selected);
+    private sealed record SuggestionRow(string Text, string Name, string Exchange, bool Selected);
 }
