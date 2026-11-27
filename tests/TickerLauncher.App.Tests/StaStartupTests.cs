@@ -7,6 +7,7 @@ using System.Windows.Media.Imaging;
 using TickerLauncher.App.Theme;
 using TickerLauncher.App.Tray;
 using TickerLauncher.App.Windows;
+using TickerLauncher.App.Windows.Settings;
 using TickerLauncher.Core.History;
 using TickerLauncher.Core.Logging;
 using TickerLauncher.Core.Settings;
@@ -94,7 +95,6 @@ public class StaStartupTests
                 SaveTray(shots);
                 Capture(settings, launcher, shots, "dark");
                 ThemeManager.Apply("light");
-                settings.LoadFrom(host.Settings);
                 Capture(settings, launcher, shots, "light");
                 foreach (var name in new[] { "settings-dark.png", "settings-dark-hover.png", "popup-dark.png", "settings-light.png", "settings-light-hover.png", "popup-light.png" })
                 {
@@ -132,11 +132,19 @@ public class StaStartupTests
 
     private static void Capture(SettingsWindow settings, LauncherWindow launcher, string directory, string theme)
     {
-        var button = FindButton(settings, "Проверить соединение");
+        settings.ShowPage(SettingsPage.General);
+        SettingsWindowTests.WaitForSection(settings, SettingsPage.General);
         Save(settings, Path.Combine(directory, "settings-" + theme + ".png"));
-        button.Background = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverBg"];
-        button.Foreground = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverFg"];
-        settings.UpdateLayout();
+        settings.ShowPage(SettingsPage.Connection);
+        SettingsWindowTests.WaitForSection(settings, SettingsPage.Connection);
+        // Task 8 builds the connection section and makes this lookup strict again.
+        if (FindButtonOrNull(settings, "Проверить соединение") is { } button)
+        {
+            button.Background = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverBg"];
+            button.Foreground = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverFg"];
+            settings.UpdateLayout();
+        }
+
         Save(settings, Path.Combine(directory, "settings-" + theme + "-hover.png"));
         var input = (System.Windows.Controls.TextBox)launcher.FindName("Input");
         // Same state for both themes: "A" typed, then one ↓ highlights the first row.
@@ -168,7 +176,7 @@ public class StaStartupTests
         return found;
     }
 
-    private static System.Windows.Controls.TextBlock? FindTextOrNull(DependencyObject root, string text)
+    internal static System.Windows.Controls.TextBlock? FindTextOrNull(DependencyObject root, string text)
     {
         if (root is System.Windows.Controls.TextBlock block && block.Text == text)
             return block;
@@ -180,14 +188,6 @@ public class StaStartupTests
         }
 
         return null;
-    }
-
-    private static System.Windows.Controls.Button FindButton(DependencyObject root, string content)
-    {
-        var found = FindButtonOrNull(root, content);
-        if (found == null)
-            throw new InvalidOperationException("button not found: " + content);
-        return found;
     }
 
     private static System.Windows.Controls.Button? FindButtonOrNull(DependencyObject root, string content)
@@ -217,6 +217,16 @@ public class StaStartupTests
         var width = Math.Max(1, (int)Math.Ceiling(window.ActualWidth));
         var height = Math.Max(1, (int)Math.Ceiling(window.ActualHeight));
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        if (window is Wpf.Ui.Controls.FluentWindow)
+        {
+            // Mica is drawn by DWM and never reaches RenderTargetBitmap. Put the solid fallback
+            // (what Windows 10 shows) under the window so the picture is not see-through.
+            var backdrop = new System.Windows.Media.DrawingVisual();
+            using (var context = backdrop.RenderOpen())
+                context.DrawRectangle((System.Windows.Media.Brush)System.Windows.Application.Current.Resources["ApplicationBackgroundBrush"], null, new Rect(0, 0, width, height));
+            bitmap.Render(backdrop);
+        }
+
         bitmap.Render(window);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));

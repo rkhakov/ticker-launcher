@@ -510,10 +510,7 @@ public partial class App : System.Windows.Application
                 return;
             }
 
-            _settings.LoadFrom(_host.Settings);
-            if (!_settings.IsVisible)
-                _settings.Show();
-            _settings.Activate();
+            _settings.Reactivate();
             _log?.Info("settings activated");
         }
         catch (Exception ex)

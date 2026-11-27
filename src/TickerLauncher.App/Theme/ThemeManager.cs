@@ -32,7 +32,10 @@ public static class ThemeManager
     public static void EnsureResources(System.Windows.Application app)
     {
         var merged = app.Resources.MergedDictionaries;
-        if (!merged.OfType<ThemesDictionary>().Any())
+        // ApplicationThemeManager.Apply replaces the ThemesDictionary with a plain dictionary of the
+        // same Source. Adding a second one would pin that theme: the last merged dictionary wins.
+        if (!merged.Any(item => item is ThemesDictionary
+                || item.Source?.OriginalString.Contains("Wpf.Ui;component/Resources/Theme/", StringComparison.OrdinalIgnoreCase) == true))
             merged.Add(new ThemesDictionary { Theme = ApplicationTheme.Dark });
         if (!merged.OfType<ControlsDictionary>().Any())
             merged.Add(new ControlsDictionary());

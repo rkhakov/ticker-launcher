@@ -14,6 +14,38 @@ public class ThemeTests
         Assert.Equal(expectedLight, ThemeManager.Resolve(theme, systemIsDark));
 
     [Fact]
+    public void EnsureResources_after_a_theme_switch_keeps_the_theme_switchable()
+    {
+        Exception? error = null;
+        Assert.True(WpfThread.Run(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                ThemeManager.EnsureResources(app);
+                ThemeManager.Apply("dark");
+                ThemeManager.EnsureResources(app);
+
+                ThemeManager.Apply("light");
+                Assert.True(Lightness(app) > 0.5, "the light theme did not reach ApplicationBackgroundBrush");
+                ThemeManager.Apply("dark");
+                Assert.True(Lightness(app) < 0.5, "the dark theme did not reach ApplicationBackgroundBrush");
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        }, TimeSpan.FromSeconds(30)));
+        Assert.Null(error?.ToString());
+    }
+
+    private static double Lightness(System.Windows.Application app)
+    {
+        var color = ((System.Windows.Media.SolidColorBrush)app.Resources["ApplicationBackgroundBrush"]).Color;
+        return (color.R + color.G + color.B) / (3 * 255.0);
+    }
+
+    [Fact]
     public void System_theme_change_reapplies_only_when_theme_is_system()
     {
         Exception? error = null;

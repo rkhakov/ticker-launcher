@@ -304,6 +304,23 @@ public void Corrupt_history_starts_empty()
 - [ ] **Шаг 4.** Полная проверка и смоук. Ожидание: всё зелёное.
 - [ ] **Шаг 5.** Коммит `Settings window shell with navigation and instant apply`.
 
+**Навигация (решение по шагу 3): провайдер страниц WPF-UI с готовыми экземплярами.** Окно создаёт четыре раздела один раз и отдаёт их `NavigationView` через `SetPageProviderService` (`INavigationViewPageProvider.GetPage(Type)` возвращает уже созданный экземпляр). Проверено по WPF-UI 4.3.0 (сборка и исходники тега `4.3.0`):
+- Провайдер ищет раздел по типу, поэтому у каждого раздела свой класс. Пункты меню в XAML задают только `TargetPageTag`, а `TargetPageType` окно ставит в коде по типу экземпляра. `ShowPage` переходит по тегу (`Navigate(string)`): словарь «тип → пункт» `NavigationView` заполняет раньше, при инициализации, и в нём типов из кода нет.
+- Вариант «по клику подменять `ContentPresenter`» не подходит: клик по `NavigationViewItem` всегда вызывает внутреннюю навигацию, а она бросает `InvalidOperationException`, если у пункта нет `TargetPageType`. Использовать `NavigationView` только как меню нельзя.
+- Раздел показывается во `NavigationViewContentPresenter`, а это `Frame`. Отсюда три следствия:
+  - навигация завершается асинхронно (приоритет `Background`) и проигрывает переход `FadeInWithSlide` 200 мс. Тесты ждут через `SettingsWindowTests.WaitForSection`;
+  - `Frame` не передаёт содержимому цвет текста и шрифт окна. Окно само ставит каждому разделу `Foreground = TextFillColorPrimaryBrush` и `FontFamily = UiFont`;
+  - переходить можно только после `Loaded` у `NavigationView`. `ShowPage` до этого лишь запоминает `CurrentPage`, а `Loaded` открывает его.
+- Заглушки разделов лежат в `Windows/Settings/PlaceholderPages.cs` под окончательными именами `GeneralPage`, `ConnectionPage`, `UpdatesPage`, `AboutPage` с конструктором `(AppHost host, SettingsWindow owner)`. Задачи 7–9 удаляют оттуда свой класс (рядом с новым `GeneralPage.xaml` он не скомпилируется), задача 9 удаляет файл. `SettingsWindow` менять не нужно.
+
+**Остальное, что решено в задаче 6:**
+- **`Report`** — внизу области раздела (`NavigationView.ContentOverlay`). Успех: тихая плашка «Сохранено» на 2 секунды. `Warning` при `Saved == true`: `ui:InfoBar` «Сохранено, но не всё применилось» с текстом предупреждения. `Saved == false`: `InfoBar` «Не сохранено» с текстом ошибки. `InfoBar` остаётся, пока его не закроют или пока следующее изменение не сохранится без замечаний.
+- **Фон.** `WindowBackdropType="Mica"`, свой `Background` окно не задаёт: на Windows 11 WPF-UI убирает фон ради Mica, на Windows 10 остаётся сплошной `ApplicationBackgroundBrush` из стиля `FluentWindow`. Область разделов без отдельной подложки, как в макете А (`NavigationViewContentBackground` прозрачный).
+- **Смена темы при открытом окне.** WPF-UI перекрашивает Mica и рамку только у главного окна приложения (это строка ввода). Окно настроек подписано на `ApplicationThemeManager.Changed` и вызывает `WindowBackgroundManager.UpdateBackground` для себя, иначе после переключения темы в задаче 7 светлый текст оказался бы на тёмной Mica. Тест: `Window_frame_follows_the_app_theme`.
+- **Скриншоты.** Mica рисует DWM, в `RenderTargetBitmap` её нет, поэтому `StaStartupTests.Save` подкладывает под `FluentWindow` сплошной `ApplicationBackgroundBrush` — так окно выглядит на Windows 10.
+- **Тесты не трогают автозапуск.** `AppHost.ApplyAutostart` (internal, `init`) по умолчанию `Autostart.Apply`. `SettingsWindowTests.NewHost` подменяет его, чтобы `Update` в тестах не менял ключ `Run` у того, кто их запускает.
+- **`ThemeManager.EnsureResources`** больше не добавляет второй словарь темы после `Apply`: WPF-UI подменяет `ThemesDictionary` обычным словарём с тем же `Source`, и второй тёмный словарь закреплял тёмную тему (светлые скриншоты выходили тёмными).
+
 ### Task 7: раздел «Основное»
 
 **Файлы:**

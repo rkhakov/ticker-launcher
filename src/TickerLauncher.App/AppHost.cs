@@ -41,6 +41,9 @@ public sealed class AppHost
 
     public event Action<AppSettings>? SettingsChanged;
 
+    /// <summary>Writes the Windows autostart entry. Tests replace it so they never touch the real Run key.</summary>
+    internal Action<bool> ApplyAutostart { get; init; } = Autostart.Apply;
+
     public void RequestUpdateCheck() => UpdateCheckRequested?.Invoke();
 
     public void Notify(string message)
@@ -65,6 +68,14 @@ public sealed class AppHost
         }
 
         return result;
+    }
+
+    /// <summary>Applies one change to a copy of the current settings, then saves and applies it like <see cref="Apply"/>.</summary>
+    public SettingsApplyResult Update(Action<AppSettings> change, string? tokenChange = null)
+    {
+        var copy = Settings.Clone();
+        change(copy);
+        return Apply(copy, tokenChange);
     }
 
     /// <summary>
@@ -109,7 +120,7 @@ public sealed class AppHost
         var warnings = new List<string>();
         History.SetCapacity(normalized.HistorySize);
         Try(warnings, "тема", () => ThemeManager.Apply(normalized.Theme));
-        Try(warnings, "автозапуск", () => Autostart.Apply(normalized.Autostart));
+        Try(warnings, "автозапуск", () => ApplyAutostart(normalized.Autostart));
         Try(warnings, "обновления", () => SettingsChanged?.Invoke(normalized));
 
         if (!HotkeyParser.TryParse(normalized.Hotkey, out var chord, out _))
