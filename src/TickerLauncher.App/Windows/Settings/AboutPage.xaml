@@ -78,9 +78,7 @@
             <TextBlock Text="Установка, настройка TWS API и что делать, если не работает" Style="{StaticResource RowHint}"/>
           </StackPanel>
         </ui:CardControl.Header>
-        <!-- The fixed accent: WPF-UI's dark link colour is plain white, so the link would not look like one. -->
         <ui:HyperlinkButton Content="README"
-                            Foreground="{DynamicResource AppAccent}"
                             NavigateUri="https://github.com/rkhakov/ticker-launcher#readme"
                             ToolTip="https://github.com/rkhakov/ticker-launcher#readme"/>
       </ui:CardControl>

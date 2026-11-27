@@ -1,4 +1,5 @@
 using TickerLauncher.App.Theme;
+using TickerLauncher.Core.Theme;
 using Xunit;
 
 namespace TickerLauncher.App.Tests;
@@ -55,13 +56,13 @@ public class ThemeTests
                 var radio = new System.Windows.Controls.RadioButton { Content = "Paper", IsChecked = true };
                 window = new System.Windows.Window { Content = radio, Width = 160, Height = 100, ShowInTaskbar = false };
                 window.Show();
-                Assert.Equal(AccentPrimary(app), ((System.Windows.Media.SolidColorBrush)radio.Background).Color);
+                Assert.Equal(Hex(UiPalette.Accent(false)), Hex(radio.Background));
 
                 ThemeManager.Apply("light");
-                Assert.Equal(AccentPrimary(app), ((System.Windows.Media.SolidColorBrush)radio.Background).Color);
+                Assert.Equal(Hex(UiPalette.Accent(true)), Hex(radio.Background));
 
                 ThemeManager.Apply("dark");
-                Assert.Equal(AccentPrimary(app), ((System.Windows.Media.SolidColorBrush)radio.Background).Color);
+                Assert.Equal(Hex(UiPalette.Accent(false)), Hex(radio.Background));
             }
             catch (Exception ex)
             {
@@ -72,10 +73,62 @@ public class ThemeTests
                 window?.Close();
             }
         }, TimeSpan.FromSeconds(30)));
-        Assert.Null(error?.ToString());
-
-        static System.Windows.Media.Color AccentPrimary(System.Windows.Application app) => (System.Windows.Media.Color)app.Resources["SystemAccentColorPrimary"];
+        if (error != null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
+
+    [Fact]
+    public void Apply_pins_the_wpf_ui_accent_to_the_fixed_accent_in_both_themes()
+    {
+        Exception? error = null;
+        Assert.True(WpfThread.Run(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                ThemeManager.EnsureResources(app);
+                foreach (var theme in new[] { "dark", "light", "dark" })
+                {
+                    ThemeManager.Apply(theme);
+                    var light = theme == "light";
+                    var accent = UiPalette.Accent(light);
+                    var states = UiPalette.ButtonStates(light).ToDictionary(pair => pair.State);
+                    void Check(string key, string expected, object? actual) =>
+                        Assert.Equal(theme + " " + key + " " + Hex(expected), theme + " " + key + " " + Hex(actual));
+
+                    // Fills: accent buttons, the On toggle, checked boxes. Unpinned, WPF-UI lightens them in dark (#D3F1FF).
+                    Check("AccentFillColorDefaultBrush", accent, app.Resources["AccentFillColorDefaultBrush"]);
+                    Check("AccentFillColorSecondaryBrush", states["primary-hover"].Background, app.Resources["AccentFillColorSecondaryBrush"]);
+                    Check("AccentFillColorTertiaryBrush", states["primary-pressed"].Background, app.Resources["AccentFillColorTertiaryBrush"]);
+                    Check("TextOnAccentFillColorPrimary", UiPalette.OnAccent(light), app.Resources["TextOnAccentFillColorPrimary"]);
+                    // Links and accent text. Unpinned, the dark link is plain white.
+                    Check("HyperlinkButtonForeground", accent, app.TryFindResource("HyperlinkButtonForeground"));
+                    Check("AccentTextFillColorPrimaryBrush", accent, app.Resources["AccentTextFillColorPrimaryBrush"]);
+                    // The variants theme brushes are built from: the checked radio, the selection bar, the focused field border.
+                    foreach (var key in new[] { "SystemAccentColor", "SystemAccentColorPrimary", "SystemAccentColorSecondary", "SystemAccentColorTertiary" })
+                        Check(key, accent, app.Resources[key]);
+                    Check("NavigationViewSelectionIndicatorForeground", accent, app.TryFindResource("NavigationViewSelectionIndicatorForeground"));
+                    Check("TextControlFocusedBorderBrush", accent, app.TryFindResource("TextControlFocusedBorderBrush"));
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        }, TimeSpan.FromSeconds(30)));
+        // Rethrown as is: Assert.Null(error?.ToString()) cut the message to a few words.
+        if (error != null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+    }
+
+    private static string Hex(object? value) => value switch
+    {
+        string text => ((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(text)).ToString(),
+        System.Windows.Media.Color color => color.ToString(),
+        System.Windows.Media.SolidColorBrush brush when brush.Opacity < 1 => brush.Color + " opacity " + brush.Opacity,
+        System.Windows.Media.SolidColorBrush brush => brush.Color.ToString(),
+        _ => "not a colour: " + (value?.GetType().Name ?? "null")
+    };
 
     private static double Lightness(System.Windows.Application app)
     {

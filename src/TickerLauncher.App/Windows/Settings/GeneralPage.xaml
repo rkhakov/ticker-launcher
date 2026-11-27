@@ -7,10 +7,6 @@
              TextOptions.TextFormattingMode="Display">
   <!-- The section sits in a Frame: window resources and these two text settings do not reach it. -->
   <UserControl.Resources>
-    <!-- Theme/Controls.xaml still styles ComboBox for the old windows (removed in task 10). -->
-    <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}"/>
-    <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DefaultComboBoxItemStyle}"/>
-
     <!-- A settings row as in mockup A: icon, title with a muted line under it, control on the right. -->
     <Style x:Key="Row" TargetType="ui:CardControl" BasedOn="{StaticResource DefaultUiCardControlStyle}">
       <Setter Property="Margin" Value="0,0,0,4"/>

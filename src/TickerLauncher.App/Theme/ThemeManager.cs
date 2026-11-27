@@ -1,4 +1,3 @@
-using System.Windows;
 using System.Windows.Media;
 using Microsoft.Win32;
 using TickerLauncher.Core.Theme;
@@ -39,13 +38,6 @@ public static class ThemeManager
             merged.Add(new ThemesDictionary { Theme = ApplicationTheme.Dark });
         if (!merged.OfType<ControlsDictionary>().Any())
             merged.Add(new ControlsDictionary());
-        if (!merged.Any(item => item.Source?.OriginalString.Contains("Controls.xaml", StringComparison.OrdinalIgnoreCase) == true))
-        {
-            merged.Add(new ResourceDictionary
-            {
-                Source = new Uri("pack://application:,,,/TickerLauncher;component/Theme/Controls.xaml", UriKind.Absolute)
-            });
-        }
     }
 
     public static void Apply(string? theme)
@@ -58,7 +50,7 @@ public static class ThemeManager
 
         // Accent first: swapping the theme dictionary makes open windows re-read theme brushes such as
         // the checked radio button fill, and those keep the accent colours present at that moment.
-        ApplicationAccentColorManager.Apply(ToColor(UiPalette.Accent(light)), appTheme);
+        PinAccent(light);
         ApplicationThemeManager.Apply(appTheme, WindowBackdropType.Mica, false);
 
         var surfaces = UiPalette.Surfaces(light);
@@ -75,8 +67,24 @@ public static class ThemeManager
             Set("Group" + group, UiPalette.GroupFill(group));
             Set("Group" + group + "Text", UiPalette.GroupText(group));
         }
+    }
 
-        ApplyLegacy(light, surfaces);
+    // Given one accent colour, WPF-UI derives lighter shades for dark (fills #D3F1FF, white links) and
+    // darker ones for light. Every variant is the fixed accent instead; the theme brushes of the
+    // controls (checked radio, On toggle, links, focused field) are built from these keys. Hover,
+    // pressed and the text on accent fills come from the UiPalette pairs the contrast tests check.
+    private static void PinAccent(bool light)
+    {
+        var accent = ToColor(UiPalette.Accent(light));
+        ApplicationAccentColorManager.Apply(accent, accent, accent, accent);
+        var states = UiPalette.ButtonStates(light).ToDictionary(pair => pair.State);
+        SetColor("AccentFillColorSecondary", states["primary-hover"].Background);
+        Set("AccentFillColorSecondaryBrush", states["primary-hover"].Background);
+        SetColor("AccentFillColorTertiary", states["primary-pressed"].Background);
+        Set("AccentFillColorTertiaryBrush", states["primary-pressed"].Background);
+        // Text on accent fills. Pressed accent text uses the secondary one, which WPF-UI makes half transparent.
+        SetColor("TextOnAccentFillColorPrimary", UiPalette.OnAccent(light));
+        SetColor("TextOnAccentFillColorSecondary", UiPalette.OnAccent(light));
     }
 
     /// <summary>Re-applies the theme if the selected theme is "system". Runs on the UI thread.</summary>
@@ -101,47 +109,15 @@ public static class ThemeManager
         };
     }
 
-    // Keys used by the old windows until tasks 5-9 replace them; task 10 deletes this.
-    private static void ApplyLegacy(bool light, IReadOnlyDictionary<string, string> surfaces)
-    {
-        var accent = UiPalette.Accent(light);
-        Set("Card", surfaces["Background"]);
-        Set("Section", surfaces["Card"]);
-        Set("CardBorder", surfaces["Divider"]);
-        Set("Text", surfaces["Text"]);
-        Set("Muted", surfaces["TextSecondary"]);
-        Set("Accent", accent);
-        Set("Input", surfaces["Card"]);
-        Set("InputBorder", surfaces["TextTertiary"]);
-        Set("Row", surfaces["Card"]);
-        Set("RowHover", surfaces["CardHover"]);
-        Set("RowSelected", light ? "#DCEBF8" : "#1F3A4D");
-        Set("Danger", surfaces["Danger"]);
-        Set("Ok", surfaces["Success"]);
-        Set("FocusRing", accent);
-        Set("ScrollTrack", surfaces["Background"]);
-        Set("ScrollThumb", surfaces["TextTertiary"]);
-        Set("ScrollThumbHover", surfaces["TextSecondary"]);
-
-        var states = UiPalette.ButtonStates(light).Concat(UiPalette.DisabledStates(light)).ToDictionary(pair => pair.State);
-        Paint("Primary", "primary", states);
-        Paint("Secondary", "secondary", states);
-    }
-
-    private static void Paint(string name, string prefix, Dictionary<string, UiPalette.Pair> states)
-    {
-        foreach (var (suffix, state) in new[] { ("", ""), ("Hover", "-hover"), ("Pressed", "-pressed"), ("Disabled", "-disabled") })
-        {
-            var pair = states[prefix + state];
-            Set(name + suffix + "Bg", pair.Background);
-            Set(name + suffix + "Fg", pair.Foreground);
-        }
-    }
-
     private static System.Windows.Media.Color ToColor(string hex) => (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
 
     private static void Set(string key, string hex)
     {
         System.Windows.Application.Current.Resources[key] = new SolidColorBrush(ToColor(hex));
+    }
+
+    private static void SetColor(string key, string hex)
+    {
+        System.Windows.Application.Current.Resources[key] = ToColor(hex);
     }
 }

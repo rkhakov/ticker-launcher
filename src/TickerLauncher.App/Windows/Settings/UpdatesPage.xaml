@@ -7,9 +7,6 @@
              TextOptions.TextFormattingMode="Display">
   <!-- The section sits in a Frame: window resources and these two text settings do not reach it. -->
   <UserControl.Resources>
-    <!-- Theme/Controls.xaml still styles PasswordBox for the old windows (removed in task 10). -->
-    <Style TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}"/>
-
     <!-- Rows as in «Основное»: icon, title with a muted line under it, controls. -->
     <Style x:Key="Row" TargetType="ui:CardControl" BasedOn="{StaticResource DefaultUiCardControlStyle}">
       <Setter Property="Margin" Value="0,0,0,4"/>
