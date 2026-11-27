@@ -128,8 +128,9 @@ public sealed class AppHost
 
     /// <summary>
     /// Saves and applies settings. If the file cannot be written, nothing changes and
-    /// <see cref="SettingsApplyResult.Saved"/> is false. After a successful save every
-    /// step still runs; a step that fails (autostart, hotkey) becomes a warning.
+    /// <see cref="SettingsApplyResult.Saved"/> is false. After a successful save each step
+    /// whose value changed runs (App applied the startup values itself); a step that fails
+    /// (autostart, hotkey) becomes a warning.
     /// </summary>
     public SettingsApplyResult Apply(AppSettings settings, string? tokenChange = null)
     {
@@ -153,6 +154,7 @@ public sealed class AppHost
 
         // The file now holds the new values. Switch the running app over before the steps
         // that can fail, so memory and disk never disagree.
+        var previous = Settings;
         Settings = normalized;
         Connection.UpdateOptions(new TwConnectionOptions
         {
@@ -165,16 +167,25 @@ public sealed class AppHost
             UpdateSettle = TimeSpan.FromMilliseconds(250)
         });
 
+        // A click changes one value. The other steps are not repeated: the theme swaps the WPF-UI
+        // dictionaries and backdrops, autostart rewrites the Run key, the hotkey is unregistered
+        // and registered again, and the history size rewrites the history file.
         var warnings = new List<string>();
-        History.SetCapacity(normalized.HistorySize);
-        Try(warnings, "тема", () => ThemeManager.Apply(normalized.Theme));
-        Try(warnings, "автозапуск", () => ApplyAutostart(normalized.Autostart));
+        if (normalized.HistorySize != previous.HistorySize)
+            History.SetCapacity(normalized.HistorySize);
+        if (!string.Equals(normalized.Theme, previous.Theme, StringComparison.OrdinalIgnoreCase))
+            Try(warnings, "тема", () => ThemeManager.Apply(normalized.Theme));
+        if (normalized.Autostart != previous.Autostart)
+            Try(warnings, "автозапуск", () => ApplyAutostart(normalized.Autostart));
         Try(warnings, "обновления", () => SettingsChanged?.Invoke(normalized));
 
-        if (!HotkeyParser.TryParse(normalized.Hotkey, out var chord, out _))
-            warnings.Add("горячая клавиша не распознана");
-        else if (!_hotkey.TryApply(chord, out var hotkeyError))
-            warnings.Add("горячая клавиша не включилась: " + hotkeyError);
+        if (!string.Equals(normalized.Hotkey, previous.Hotkey, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!HotkeyParser.TryParse(normalized.Hotkey, out var chord, out _))
+                warnings.Add("горячая клавиша не распознана");
+            else if (!_hotkey.TryApply(chord, out var hotkeyError))
+                warnings.Add("горячая клавиша не включилась: " + hotkeyError);
+        }
 
         return new SettingsApplyResult(true, string.Join("; ", warnings));
     }

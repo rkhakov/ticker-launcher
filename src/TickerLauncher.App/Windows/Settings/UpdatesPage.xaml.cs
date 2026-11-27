@@ -14,7 +14,8 @@ namespace TickerLauncher.App.Windows.Settings;
 /// <summary>
 /// «Обновления»: the version with the update state, the GitHub token and, under «Дополнительно»,
 /// the update channel. The token is saved only by its own button, stored DPAPI-protected and
-/// never shown or logged. The channel applies when focus leaves it, on Enter, or when the window closes.
+/// never shown or logged. The channel applies when focus moves to another control of the window,
+/// on Enter, or when the window closes.
 /// </summary>
 internal partial class UpdatesPage : UserControl, ISettingsPage
 {
@@ -128,7 +129,11 @@ internal partial class UpdatesPage : UserControl, ISettingsPage
             CommitChannel();
     }
 
-    private void OnChannelLeft(object sender, KeyboardFocusChangedEventArgs e) => CommitChannel();
+    private void OnChannelLeft(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (FieldFocus.MovedWithinWindow((DependencyObject)sender, e))
+            CommitChannel();
+    }
 
     private void CommitChannel()
     {

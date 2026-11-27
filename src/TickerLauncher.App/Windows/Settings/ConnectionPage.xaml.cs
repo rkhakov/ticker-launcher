@@ -15,8 +15,9 @@ namespace TickerLauncher.App.Windows.Settings;
 
 /// <summary>
 /// «Подключение»: the link to TWS with a self-test, the account (port) and, under «Дополнительно»,
-/// the address and clientId. A choice applies at once; a typed field applies when focus leaves it,
-/// on Enter, or when the window closes, so TWS is not reconnected on every keystroke.
+/// the address and clientId. A choice applies at once; a typed field applies when focus moves to
+/// another control of the window, on Enter, or when the window closes, so TWS is not reconnected
+/// on every keystroke or when the person switches to another window halfway through a number.
 /// </summary>
 internal partial class ConnectionPage : UserControl, ISettingsPage
 {
@@ -147,7 +148,11 @@ internal partial class ConnectionPage : UserControl, ISettingsPage
             Commit(sender);
     }
 
-    private void OnFieldLeft(object sender, KeyboardFocusChangedEventArgs e) => Commit(sender);
+    private void OnFieldLeft(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (FieldFocus.MovedWithinWindow((DependencyObject)sender, e))
+            Commit(sender);
+    }
 
     private void Commit(object field)
     {

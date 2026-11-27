@@ -146,7 +146,11 @@ public partial class App : System.Windows.Application
 
         _hotkey = new GlobalHotkey();
         TryAttachHotkeyWindow();
-        _host = new AppHost(settings, store, history, _log, connection, _hotkey);
+        _host = new AppHost(settings, store, history, _log, connection, _hotkey)
+        {
+            // A smoke run is a build checking itself: it never points the Run key at its own exe.
+            ApplyAutostart = _smoke ? _ => { } : Autostart.Apply
+        };
         _host.Toast += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message));
         _host.UpdateCheckRequested += CheckUpdates;
         _host.RestartForUpdateRequested += RestartForUpdate;
@@ -163,13 +167,16 @@ public partial class App : System.Windows.Application
             _log.Error("theme: " + ex);
         }
 
-        try
+        if (!_smoke)
         {
-            Autostart.Apply(settings.Autostart);
-        }
-        catch (Exception ex)
-        {
-            _log.Error("autostart: " + ex);
+            try
+            {
+                Autostart.Apply(settings.Autostart);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("autostart: " + ex);
+            }
         }
 
         try

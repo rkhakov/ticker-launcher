@@ -133,7 +133,7 @@ public partial class LauncherWindow : Window
         if (_suppress)
             return;
         _session.SetText(Input.Text);
-        ErrorLine.Text = "";
+        SetError("");
         RefreshSuggestions();
     }
 

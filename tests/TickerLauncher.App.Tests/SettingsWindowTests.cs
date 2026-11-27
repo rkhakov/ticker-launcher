@@ -92,6 +92,56 @@ public class SettingsWindowTests
     });
 
     [Fact]
+    public void Update_runs_only_the_steps_whose_value_changed() => OnWpf(dir =>
+    {
+        var original = ThemeManager.SystemIsDark;
+        try
+        {
+            var autostart = new List<bool>();
+            var historyFile = Path.Combine(dir, "history.json");
+            // The hotkey window is not attached: a hotkey step that runs reports «горячая клавиша не включилась».
+            var host = NewHost(dir, applyAutostart: autostart.Add, history: new TickerHistory(30, historyFile));
+            var systemDark = true;
+            ThemeManager.SystemIsDark = () => systemDark;
+            ThemeManager.Apply(host.Settings.Theme); // as App does at startup: «Как в Windows», Windows dark
+            Assert.False(ThemeManager.AppliedLight);
+            // Windows turns light; only a theme step that runs again would pick it up.
+            systemDark = false;
+
+            var result = host.Update(s => s.DisplayGroup = 3);
+
+            Assert.True(result.Saved);
+            Assert.Equal(3, host.Settings.DisplayGroup);
+            Assert.Empty(autostart);
+            Assert.False(ThemeManager.AppliedLight, "the theme was applied again for a group change");
+            Assert.False(File.Exists(historyFile), "the history file was rewritten for a group change");
+            Assert.Equal("", result.Warning); // the hotkey was not registered again
+
+            // A step whose value changed still runs, and only that one.
+            host.Update(s => s.Autostart = true);
+            Assert.Equal(new[] { true }, autostart);
+            host.Update(s => s.Theme = "light");
+            Assert.True(ThemeManager.AppliedLight);
+            host.Update(s => s.HistorySize = 40);
+            Assert.True(File.Exists(historyFile), "a new history size was not applied");
+            Assert.Contains("горячая клавиша не включилась", host.Update(s => s.Hotkey = "Ctrl+Alt+F10").Warning);
+            Assert.Equal(new[] { true }, autostart);
+
+            // «Как в Windows» still follows Windows.
+            host.Update(s => s.Theme = "system");
+            Assert.True(ThemeManager.AppliedLight);
+            systemDark = true;
+            ThemeManager.ReapplyIfSystem();
+            Assert.False(ThemeManager.AppliedLight);
+        }
+        finally
+        {
+            ThemeManager.SystemIsDark = original;
+            ThemeManager.Apply("dark");
+        }
+    });
+
+    [Fact]
     public void Reactivate_keeps_the_open_section_and_its_content() => OnWpf(dir =>
     {
         var window = new SettingsWindow(NewHost(dir));
@@ -264,6 +314,29 @@ public class SettingsWindowTests
             Assert.Equal(50, host.Settings.HistorySize);
             Assert.Contains("\"historySize\": 50", File.ReadAllText(Path.Combine(dir, "settings.json")));
             Assert.False(StaStartupTests.FindTextOrNull(section, "Размер истории — число от 1 до 200.")?.IsVisible ?? false, "the history error stayed");
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void History_size_is_not_applied_when_focus_leaves_the_window() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.General);
+            var box = FindDescendant<NumberBox>(section) ?? throw new InvalidOperationException("no history field");
+            box.Text = "4"; // on the way to 45
+
+            LeaveWindow(box);
+
+            Assert.Equal(30, host.Settings.HistorySize);
+            Assert.False(File.Exists(Path.Combine(dir, "settings.json")), "a half-typed history size was saved");
         }
         finally
         {
@@ -506,15 +579,104 @@ public class SettingsWindowTests
             Assert.False(StaStartupTests.FindTextOrNull(section, "Укажите адрес, обычно 127.0.0.1.")?.IsVisible ?? false, "the address error stayed");
 
             clientId.Text = "1000000";
-            LoseFocus(clientId);
+            MoveFocus(clientId, address);
             Assert.Equal(77, host.Settings.ClientId);
             Assert.True(StaStartupTests.FindTextOrNull(section, "clientId должен быть от 0 до 999999.")?.IsVisible, "the clientId error is not shown");
 
             clientId.Text = "12";
-            LoseFocus(clientId);
+            LeaveWindow(clientId);
+            Assert.Equal(77, host.Settings.ClientId);
+            MoveFocus(clientId, address);
             Assert.Equal(12, host.Settings.ClientId);
             Assert.Equal(12, Saved(dir).ClientId);
             Assert.False(StaStartupTests.FindTextOrNull(section, "clientId должен быть от 0 до 999999.")?.IsVisible ?? false, "the clientId error stayed");
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void Port_is_applied_only_when_focus_moves_within_the_window() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var popup = new LauncherWindow(host);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.ShowPage(SettingsPage.Connection);
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.Connection);
+            var other = Choice(section, "Другой порт");
+            other.IsChecked = true;
+            var port = Field(section, "Порт");
+            port.Text = "749"; // half of 7497
+
+            LeaveWindow(port);
+            LeaveWindow(port, (IInputElement)popup.FindName("Input"));
+
+            Assert.Equal(7497, host.Settings.Port);
+            Assert.False(File.Exists(Path.Combine(dir, "settings.json")), "a half-typed port was saved");
+            Assert.Equal("749", port.Text);
+
+            port.Text = "4002";
+            MoveFocus(port, other);
+
+            Assert.Equal(4002, host.Settings.Port);
+            Assert.Equal(4002, Saved(dir).Port);
+        }
+        finally
+        {
+            window.Close();
+            popup.Close();
+        }
+    });
+
+    [Fact]
+    public void Arrow_keys_in_the_account_group_move_focus_and_never_pick_live() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.Activate();
+            window.ShowPage(SettingsPage.Connection);
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.Connection);
+            var paper = Choice(section, "Paper (7497)");
+            var live = Choice(section, "Live (7496)");
+            var other = Choice(section, "Другой порт");
+            Assert.True(paper.IsChecked);
+            Assert.Equal(7497, host.Settings.Port);
+            System.Windows.Input.Keyboard.Focus(paper);
+            Pump();
+            Assert.True(paper.IsKeyboardFocused, "keyboard focus did not reach «Paper (7497)»; focused: " + System.Windows.Input.Keyboard.FocusedElement);
+
+            // ↓ twice as the keyboard sends it. (The section's scroll viewer takes arrow keys, so today focus stays put.)
+            PressOnFocused(Key.Down);
+            Pump();
+            PressOnFocused(Key.Down);
+            Pump();
+            AssertStillPaper();
+
+            // ↓ twice as keyboard navigation moves focus: Paper → Live → past it.
+            Assert.True(paper.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.Down)));
+            Pump();
+            Assert.Same(live, System.Windows.Input.Keyboard.FocusedElement);
+            Assert.True(live.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.Down)));
+            Pump();
+            Assert.NotSame(live, System.Windows.Input.Keyboard.FocusedElement);
+            AssertStillPaper();
+
+            void AssertStillPaper()
+            {
+                Assert.Equal(7497, host.Settings.Port);
+                Assert.True(paper.IsChecked);
+                Assert.False(live.IsChecked);
+                Assert.False(other.IsChecked);
+                Assert.False(File.Exists(Path.Combine(dir, "settings.json")), "an arrow key saved a port");
+            }
         }
         finally
         {
@@ -632,7 +794,7 @@ public class SettingsWindowTests
 
             box.Password = TestToken;
             // Focus leaving the field saves nothing: the token has its own button.
-            LoseFocus(box);
+            MoveFocus(box, Button(section, "Сохранить токен"));
             Assert.Equal("", host.Settings.UpdateTokenProtected);
             Click(Button(section, "Сохранить токен"));
 
@@ -681,7 +843,7 @@ public class SettingsWindowTests
             Assert.True(StaStartupTests.FindTextOrNull(section, ChannelError)?.IsVisible, "the channel error is not shown");
 
             channel.Text = "";
-            LoseFocus(channel);
+            MoveFocus(channel, Button(section, "Проверить обновления"));
 
             Assert.Equal("", host.Settings.UpdateUrl);
             Assert.Equal("", Saved(dir).UpdateUrl);
@@ -710,6 +872,42 @@ public class SettingsWindowTests
 
         Assert.Equal("https://example.com/other", host.Settings.UpdateUrl);
         Assert.Equal("https://example.com/other", Saved(dir).UpdateUrl);
+    });
+
+    [Fact]
+    public void Update_channel_is_applied_only_when_focus_moves_within_the_window() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        host.Update(s => s.UpdateUrl = "https://example.com/feed");
+        var popup = new LauncherWindow(host);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.ShowPage(SettingsPage.Updates);
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.Updates);
+            (Find<CardExpander>(section, _ => true) ?? throw new InvalidOperationException("no «Дополнительно» card")).IsExpanded = true;
+            Pump();
+            var channel = Field(section, "Канал обновлений");
+            channel.Text = "https://example.com/fe";
+
+            LeaveWindow(channel);
+            LeaveWindow(channel, (IInputElement)popup.FindName("Input"));
+
+            Assert.Equal("https://example.com/feed", host.Settings.UpdateUrl);
+            Assert.Equal("https://example.com/feed", Saved(dir).UpdateUrl);
+
+            channel.Text = "https://example.com/other";
+            MoveFocus(channel, Button(section, "Проверить обновления"));
+
+            Assert.Equal("https://example.com/other", host.Settings.UpdateUrl);
+            Assert.Equal("https://example.com/other", Saved(dir).UpdateUrl);
+        }
+        finally
+        {
+            window.Close();
+            popup.Close();
+        }
     });
 
     [Fact]
@@ -807,16 +1005,16 @@ public class SettingsWindowTests
         }
     });
 
-    internal static AppHost NewHost(string dir, GlobalHotkey? hotkey = null, TwConnection? connection = null) =>
+    internal static AppHost NewHost(string dir, GlobalHotkey? hotkey = null, TwConnection? connection = null, Action<bool>? applyAutostart = null, TickerHistory? history = null) =>
         new(new AppSettings(),
             new JsonSettingsStore(Path.Combine(dir, "settings.json")),
-            new TickerHistory(10),
+            history ?? new TickerHistory(10),
             new RollingFileLog(Path.Combine(dir, "log.txt")),
             connection ?? new TwConnection(new TwConnectionOptions { Port = 1, ConnectTimeout = TimeSpan.FromMilliseconds(200) }),
             hotkey ?? new GlobalHotkey())
         {
             // Never touch the real Run key of the person running the tests.
-            ApplyAutostart = _ => { }
+            ApplyAutostart = applyAutostart ?? (_ => { })
         };
 
     /// <summary>Shows the section, then waits until the navigation frame displays it with its entrance animation finished.</summary>
@@ -885,14 +1083,40 @@ public class SettingsWindowTests
         RaiseKey(box, Key.Enter, System.Windows.Input.Keyboard.PreviewKeyUpEvent);
     }
 
-    private static void Press(UIElement target, Key key) => RaiseKey(target, key, System.Windows.Input.Keyboard.PreviewKeyDownEvent);
+    internal static void Press(UIElement target, Key key) => RaiseKey(target, key, System.Windows.Input.Keyboard.PreviewKeyDownEvent);
 
-    /// <summary>What WPF raises on a field when keyboard focus moves away from it (Tab, a click elsewhere, another window).</summary>
-    private static void LoseFocus(UIElement field) =>
-        field.RaiseEvent(new System.Windows.Input.KeyboardFocusChangedEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, 0, field, null)
+    /// <summary>What WPF raises on a field when keyboard focus moves to another element of the same window (Tab, a click).</summary>
+    private static void MoveFocus(UIElement field, IInputElement to) => RaiseLostFocus(field, to);
+
+    /// <summary>
+    /// What WPF raises on a field when its window loses activation while the field keeps logical focus:
+    /// Alt+Tab to TWS or a TWS dialog (no new focus in this app, <paramref name="to"/> null), or the
+    /// ticker popup opened by the hotkey (focus in another window of the app).
+    /// </summary>
+    private static void LeaveWindow(UIElement field, IInputElement? to = null) => RaiseLostFocus(field, to);
+
+    private static void RaiseLostFocus(UIElement field, IInputElement? to) =>
+        field.RaiseEvent(new System.Windows.Input.KeyboardFocusChangedEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, 0, field, to)
         {
             RoutedEvent = System.Windows.Input.Keyboard.LostKeyboardFocusEvent
         });
+
+    /// <summary>
+    /// A key pressed on the element with keyboard focus, sent through the input manager as the keyboard
+    /// sends it: PreviewKeyDown, then KeyDown on the focused element and its parents, then keyboard navigation.
+    /// </summary>
+    private static void PressOnFocused(Key key)
+    {
+        var focused = System.Windows.Input.Keyboard.FocusedElement as Visual ?? throw new InvalidOperationException("nothing has keyboard focus");
+        var source = PresentationSource.FromVisual(focused) ?? throw new InvalidOperationException("no presentation source");
+        foreach (var routed in new[] { System.Windows.Input.Keyboard.PreviewKeyDownEvent, System.Windows.Input.Keyboard.PreviewKeyUpEvent })
+        {
+            System.Windows.Input.InputManager.Current.ProcessInput(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, Environment.TickCount, key)
+            {
+                RoutedEvent = routed
+            });
+        }
+    }
 
     private static RadioButton Choice(DependencyObject section, string content) =>
         Find<RadioButton>(section, button => button.Content as string == content)
@@ -929,7 +1153,7 @@ public class SettingsWindowTests
         && section.Opacity >= 0.999
         && section.RenderTransform is not TranslateTransform { Y: > 0.01 };
 
-    private static void OnWpf(Action<string> test)
+    internal static void OnWpf(Action<string> test)
     {
         Exception? error = null;
         Assert.True(WpfThread.Run(() =>
