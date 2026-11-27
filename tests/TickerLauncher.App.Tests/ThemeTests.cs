@@ -39,6 +39,44 @@ public class ThemeTests
         Assert.Null(error?.ToString());
     }
 
+    [Fact]
+    public void Accent_brushes_in_an_open_window_follow_a_theme_switch()
+    {
+        Exception? error = null;
+        Assert.True(WpfThread.Run(() =>
+        {
+            System.Windows.Window? window = null;
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                ThemeManager.EnsureResources(app);
+                ThemeManager.Apply("dark");
+                // A checked radio button is filled with the accent (its Background), as «Paper (7497)» on «Подключение».
+                var radio = new System.Windows.Controls.RadioButton { Content = "Paper", IsChecked = true };
+                window = new System.Windows.Window { Content = radio, Width = 160, Height = 100, ShowInTaskbar = false };
+                window.Show();
+                Assert.Equal(AccentPrimary(app), ((System.Windows.Media.SolidColorBrush)radio.Background).Color);
+
+                ThemeManager.Apply("light");
+                Assert.Equal(AccentPrimary(app), ((System.Windows.Media.SolidColorBrush)radio.Background).Color);
+
+                ThemeManager.Apply("dark");
+                Assert.Equal(AccentPrimary(app), ((System.Windows.Media.SolidColorBrush)radio.Background).Color);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            finally
+            {
+                window?.Close();
+            }
+        }, TimeSpan.FromSeconds(30)));
+        Assert.Null(error?.ToString());
+
+        static System.Windows.Media.Color AccentPrimary(System.Windows.Application app) => (System.Windows.Media.Color)app.Resources["SystemAccentColorPrimary"];
+    }
+
     private static double Lightness(System.Windows.Application app)
     {
         var color = ((System.Windows.Media.SolidColorBrush)app.Resources["ApplicationBackgroundBrush"]).Color;

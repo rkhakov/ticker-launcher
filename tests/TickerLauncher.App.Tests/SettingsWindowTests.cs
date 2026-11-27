@@ -15,6 +15,7 @@ using TickerLauncher.Core.History;
 using TickerLauncher.Core.Hotkey;
 using TickerLauncher.Core.Logging;
 using TickerLauncher.Core.Settings;
+using TickerLauncher.Core.Text;
 using TickerLauncher.Ib;
 using Wpf.Ui.Controls;
 using Xunit;
@@ -398,6 +399,185 @@ public class SettingsWindowTests
     });
 
     [Fact]
+    public void Closing_the_window_applies_a_port_still_being_typed() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        Assert.Equal(7497, host.Settings.Port);
+
+        TypePortAndClose(host, "7496");
+        Assert.Equal(7496, host.Settings.Port);
+        Assert.Equal(7496, Saved(dir).Port);
+
+        TypePortAndClose(host, "abc");
+        Assert.Equal(7496, host.Settings.Port);
+        Assert.Equal(7496, Saved(dir).Port);
+        // The window logs and swallows what a section throws while closing; nothing may be logged.
+        var log = Path.Combine(dir, "log.txt");
+        Assert.False(File.Exists(log) && File.ReadAllText(log).Contains("settings commit"), "committing the typed port threw");
+
+        // Typed without Enter or Tab: the window closes while the text is still in the field.
+        static void TypePortAndClose(AppHost host, string text)
+        {
+            var window = new SettingsWindow(host);
+            try
+            {
+                window.Show();
+                window.ShowPage(SettingsPage.Connection);
+                var section = (DependencyObject)WaitForSection(window, SettingsPage.Connection);
+                var before = host.Settings.Port;
+                Choice(section, "Другой порт").IsChecked = true;
+                Field(section, "Порт").Text = text;
+                Assert.Equal(before, host.Settings.Port); // nothing is applied (and TWS not reconnected) while typing
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+    });
+
+    [Fact]
+    public void Picking_live_saves_port_7496_and_shows_the_warning() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.ShowPage(SettingsPage.Connection);
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.Connection);
+            var warning = Find<InfoBar>(section, bar => bar.Message == "Сначала проверьте всё на paper.")
+                ?? throw new InvalidOperationException("no live warning");
+            Assert.True(Choice(section, "Paper (7497)").IsChecked);
+            Assert.False(warning.IsOpen);
+
+            Choice(section, "Live (7496)").IsChecked = true;
+
+            Assert.True(warning.IsOpen);
+            Assert.Equal(7496, host.Settings.Port);
+            Assert.Equal(7496, Saved(dir).Port);
+
+            Choice(section, "Paper (7497)").IsChecked = true;
+
+            Assert.False(warning.IsOpen);
+            Assert.Equal(7497, host.Settings.Port);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void Address_and_clientId_apply_on_enter_or_focus_loss_and_wrong_values_show_the_error() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.ShowPage(SettingsPage.Connection);
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.Connection);
+            (Find<CardExpander>(section, _ => true) ?? throw new InvalidOperationException("no «Дополнительно» card")).IsExpanded = true;
+            Pump();
+            var address = Field(section, "Адрес");
+            var clientId = Field(section, "clientId");
+            Assert.Equal("127.0.0.1", address.Text);
+            Assert.Equal("77", clientId.Text);
+
+            address.Text = " ";
+            Press(address, Key.Enter);
+            Assert.Equal("127.0.0.1", host.Settings.Host);
+            Assert.True(StaStartupTests.FindTextOrNull(section, "Укажите адрес, обычно 127.0.0.1.")?.IsVisible, "the address error is not shown");
+
+            address.Text = "localhost";
+            Press(address, Key.Enter);
+            Assert.Equal("localhost", host.Settings.Host);
+            Assert.Equal("localhost", Saved(dir).Host);
+            Assert.False(StaStartupTests.FindTextOrNull(section, "Укажите адрес, обычно 127.0.0.1.")?.IsVisible ?? false, "the address error stayed");
+
+            clientId.Text = "1000000";
+            LoseFocus(clientId);
+            Assert.Equal(77, host.Settings.ClientId);
+            Assert.True(StaStartupTests.FindTextOrNull(section, "clientId должен быть от 0 до 999999.")?.IsVisible, "the clientId error is not shown");
+
+            clientId.Text = "12";
+            LoseFocus(clientId);
+            Assert.Equal(12, host.Settings.ClientId);
+            Assert.Equal(12, Saved(dir).ClientId);
+            Assert.False(StaStartupTests.FindTextOrNull(section, "clientId должен быть от 0 до 999999.")?.IsVisible ?? false, "the clientId error stayed");
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void Status_card_shows_the_last_connection_error_in_plain_words() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.ShowPage(SettingsPage.Connection);
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.Connection);
+            Assert.True(StaStartupTests.FindTextOrNull(section, "Нет соединения с TWS")?.IsVisible, "no connection state in the status card");
+            Assert.True(StaStartupTests.FindTextOrNull(section, "Адрес 127.0.0.1, порт 7497")?.IsVisible, "no address in the status card");
+
+            // Nothing listens on port 1. StateChanged comes from a pool thread.
+            host.Connection.Start();
+
+            WaitUntil(() =>
+                host.Connection.LastConnectError != LaunchError.None
+                && StaStartupTests.FindTextOrNull(section, UserText.For(host.Connection.LastConnectError, host.Connection.LastConnectDetail))?.IsVisible == true,
+                TimeSpan.FromSeconds(10),
+                "the connection error in the status card");
+        }
+        finally
+        {
+            window.Close();
+            host.Connection.StopAsync().GetAwaiter().GetResult();
+        }
+    });
+
+    [Fact]
+    public void Self_test_without_tws_reports_no_connection() => OnWpf(dir =>
+    {
+        var host = NewHost(dir, connection: new TwConnection(new TwConnectionOptions
+        {
+            Port = 1,
+            ConnectTimeout = TimeSpan.FromMilliseconds(100),
+            RequestTimeout = TimeSpan.FromMilliseconds(100)
+        }));
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.ShowPage(SettingsPage.Connection);
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.Connection);
+            var test = Find<System.Windows.Controls.Button>(section, button => button.Content as string == "Проверить соединение")
+                ?? throw new InvalidOperationException("no «Проверить соединение» button");
+
+            test.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+            Assert.False(test.IsEnabled, "the button stays enabled while the check runs");
+            var result = Find<InfoBar>(section, bar => bar.Message?.StartsWith("Проверяю TWS", StringComparison.Ordinal) == true)
+                ?? throw new InvalidOperationException("no progress message");
+            Assert.True(result.IsOpen);
+            WaitUntil(() => test.IsEnabled, TimeSpan.FromSeconds(5), "the check to finish");
+            Assert.Equal("Соединения нет. Нет соединения с TWS\nЗаявки не отправлялись.", result.Message);
+            Assert.Equal(InfoBarSeverity.Error, result.Severity);
+            Assert.True(result.IsOpen);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
     public void Window_frame_follows_the_app_theme() => OnWpf(dir =>
     {
         ThemeManager.Apply("dark");
@@ -426,12 +606,12 @@ public class SettingsWindowTests
         }
     });
 
-    internal static AppHost NewHost(string dir, GlobalHotkey? hotkey = null) =>
+    internal static AppHost NewHost(string dir, GlobalHotkey? hotkey = null, TwConnection? connection = null) =>
         new(new AppSettings(),
             new JsonSettingsStore(Path.Combine(dir, "settings.json")),
             new TickerHistory(10),
             new RollingFileLog(Path.Combine(dir, "log.txt")),
-            new TwConnection(new TwConnectionOptions { Port = 1, ConnectTimeout = TimeSpan.FromMilliseconds(200) }),
+            connection ?? new TwConnection(new TwConnectionOptions { Port = 1, ConnectTimeout = TimeSpan.FromMilliseconds(200) }),
             hotkey ?? new GlobalHotkey())
         {
             // Never touch the real Run key of the person running the tests.
@@ -506,6 +686,21 @@ public class SettingsWindowTests
 
     private static void Press(UIElement target, Key key) => RaiseKey(target, key, System.Windows.Input.Keyboard.PreviewKeyDownEvent);
 
+    /// <summary>What WPF raises on a field when keyboard focus moves away from it (Tab, a click elsewhere, another window).</summary>
+    private static void LoseFocus(UIElement field) =>
+        field.RaiseEvent(new System.Windows.Input.KeyboardFocusChangedEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, 0, field, null)
+        {
+            RoutedEvent = System.Windows.Input.Keyboard.LostKeyboardFocusEvent
+        });
+
+    private static RadioButton Choice(DependencyObject section, string content) =>
+        Find<RadioButton>(section, button => button.Content as string == content)
+        ?? throw new InvalidOperationException("no «" + content + "» choice");
+
+    private static Wpf.Ui.Controls.TextBox Field(DependencyObject section, string name) =>
+        Find<Wpf.Ui.Controls.TextBox>(section, box => AutomationProperties.GetName(box) == name)
+        ?? throw new InvalidOperationException("no «" + name + "» field");
+
     private static void RaiseKey(UIElement target, Key key, RoutedEvent routedEvent)
     {
         var source = PresentationSource.FromVisual(target) ?? throw new InvalidOperationException("no presentation source");
@@ -528,6 +723,9 @@ public class SettingsWindowTests
         Exception? error = null;
         Assert.True(WpfThread.Run(() =>
         {
+            var previous = SynchronizationContext.Current;
+            // As in the app, where handlers run inside the dispatcher: an await in a handler resumes on this thread.
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             try
             {
                 var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -539,6 +737,10 @@ public class SettingsWindowTests
             catch (Exception ex)
             {
                 error = ex;
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previous);
             }
         }, TimeSpan.FromSeconds(45)), "settings window test hung");
         // Rethrown as is: Assert.Null(error?.ToString()) cut the message to a few words.

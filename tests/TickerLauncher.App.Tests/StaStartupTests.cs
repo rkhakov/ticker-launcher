@@ -137,14 +137,11 @@ public class StaStartupTests
         Save(settings, Path.Combine(directory, "settings-" + theme + ".png"));
         settings.ShowPage(SettingsPage.Connection);
         SettingsWindowTests.WaitForSection(settings, SettingsPage.Connection);
-        // Task 8 builds the connection section and makes this lookup strict again.
-        if (FindButtonOrNull(settings, "Проверить соединение") is { } button)
-        {
-            button.Background = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverBg"];
-            button.Foreground = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverFg"];
-            settings.UpdateLayout();
-        }
-
+        // The hover look of a WPF-UI button: its template paints MouseOverBackground while the pointer is over it.
+        var button = FindButton(settings, "Проверить соединение");
+        button.Background = button.MouseOverBackground;
+        button.BorderBrush = button.MouseOverBorderBrush;
+        settings.UpdateLayout();
         Save(settings, Path.Combine(directory, "settings-" + theme + "-hover.png"));
         var input = (System.Windows.Controls.TextBox)launcher.FindName("Input");
         // Same state for both themes: "A" typed, then one ↓ highlights the first row.
@@ -190,9 +187,12 @@ public class StaStartupTests
         return null;
     }
 
-    private static System.Windows.Controls.Button? FindButtonOrNull(DependencyObject root, string content)
+    private static Wpf.Ui.Controls.Button FindButton(DependencyObject root, string content) =>
+        FindButtonOrNull(root, content) ?? throw new InvalidOperationException("button not found: " + content);
+
+    private static Wpf.Ui.Controls.Button? FindButtonOrNull(DependencyObject root, string content)
     {
-        if (root is System.Windows.Controls.Button button && button.Content as string == content)
+        if (root is Wpf.Ui.Controls.Button button && button.Content as string == content)
             return button;
         for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
         {

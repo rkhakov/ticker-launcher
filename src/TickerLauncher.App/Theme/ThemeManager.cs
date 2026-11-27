@@ -56,8 +56,10 @@ public static class ThemeManager
         AppliedLight = light;
         var appTheme = light ? ApplicationTheme.Light : ApplicationTheme.Dark;
 
-        ApplicationThemeManager.Apply(appTheme, WindowBackdropType.Mica, false);
+        // Accent first: swapping the theme dictionary makes open windows re-read theme brushes such as
+        // the checked radio button fill, and those keep the accent colours present at that moment.
         ApplicationAccentColorManager.Apply(ToColor(UiPalette.Accent(light)), appTheme);
+        ApplicationThemeManager.Apply(appTheme, WindowBackdropType.Mica, false);
 
         var surfaces = UiPalette.Surfaces(light);
         Set("TextFillColorSecondaryBrush", surfaces["TextSecondary"]);

@@ -4,14 +4,9 @@ using UserControl = System.Windows.Controls.UserControl;
 
 namespace TickerLauncher.App.Windows.Settings;
 
-// Placeholders until tasks 8-9 build the real sections. Each task deletes its class here
-// (the new ConnectionPage.xaml etc. would not compile next to it); task 9 deletes the file.
+// Placeholders until task 9 builds the real sections. It deletes the classes here
+// (the new UpdatesPage.xaml etc. would not compile next to them) and then the file.
 // The window keeps creating them with `new XxxPage(host, this)`.
-
-internal sealed class ConnectionPage : PlaceholderPage
-{
-    public ConnectionPage(AppHost host, SettingsWindow owner) : base("Подключение") { }
-}
 
 internal sealed class UpdatesPage : PlaceholderPage
 {
