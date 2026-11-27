@@ -149,7 +149,8 @@ public partial class App : System.Windows.Application
         _host = new AppHost(settings, store, history, _log, connection, _hotkey);
         _host.Toast += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message));
         _host.UpdateCheckRequested += CheckUpdates;
-        _host.SettingsChanged += saved => _updates?.Configure(saved, TokenVault.Unprotect(saved.UpdateTokenProtected));
+        _host.RestartForUpdateRequested += RestartForUpdate;
+        _host.SettingsChanged += ConfigureUpdates;
         connection.ApiTrace += line => _log.Info(line);
         if (_activatePending)
             Dispatcher.BeginInvoke(OpenSettings);
@@ -256,9 +257,10 @@ public partial class App : System.Windows.Application
         {
             _updates = new AppUpdate(_log);
             _updates.Configure(settings, TokenVault.Unprotect(settings.UpdateTokenProtected));
+            _host.ShowUpdateState(IdleUpdateState());
             _updates.Ready += version => Dispatcher.BeginInvoke(() => OnUpdateReady(version));
             _updates.PendingCleared += () => Dispatcher.BeginInvoke(OnUpdateCleared);
-            _updates.Note += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message, info: true));
+            _updates.Note += message => Dispatcher.BeginInvoke(() => OnUpdateNote(message));
             _updates.Start();
         }
 
@@ -437,6 +439,7 @@ public partial class App : System.Windows.Application
     private void OnUpdateReady(string version)
     {
         _pendingUpdate = version;
+        _host?.ShowUpdateDownloaded(version);
         _tray?.OfferRestart(version, RestartForUpdate);
         if (UpdateFeed.ShouldNotify(PopupOpen))
             _tray?.Balloon(UpdateFeed.RestartPrompt(version), info: true);
@@ -450,6 +453,31 @@ public partial class App : System.Windows.Application
         _updateNoticeDeferred = false;
         _restartWhenPopupCloses = false;
         _tray?.ClearRestart();
+        _host?.ShowUpdateState(IdleUpdateState());
+    }
+
+    private void OnUpdateNote(string message)
+    {
+        _tray?.Balloon(message, info: true);
+        // A downloaded update stays on offer whatever a later check reports.
+        if (_pendingUpdate == null)
+            _host?.ShowUpdateState(message);
+    }
+
+    /// <summary>The update line when nothing is downloaded.</summary>
+    private string IdleUpdateState() =>
+        _updates?.NeedsToken == true ? GitHubFeed.Describe(FeedAccess.NoToken) : AppHost.NoUpdates;
+
+    private void ConfigureUpdates(AppSettings saved)
+    {
+        if (_updates == null)
+            return;
+        var neededToken = _updates.NeedsToken;
+        _updates.Configure(saved, TokenVault.Unprotect(saved.UpdateTokenProtected));
+        // Saving or deleting the token turns checks on or off. A dropped download is
+        // reported by PendingCleared instead, so a pending update is left to OnUpdateCleared.
+        if (_updates.NeedsToken != neededToken && _pendingUpdate == null)
+            _host?.ShowUpdateState(IdleUpdateState());
     }
 
     private void OnBalloonClicked()

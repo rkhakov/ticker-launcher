@@ -32,6 +32,9 @@ public sealed class AppUpdate : IDisposable
 
     public string? PendingVersion { get; private set; }
 
+    /// <summary>True while checks are off because the feed is a GitHub repository and there is no token.</summary>
+    public bool NeedsToken { get; private set; }
+
     public event Action<string>? Ready;
 
     public event Action<string>? Note;
@@ -225,7 +228,8 @@ public sealed class AppUpdate : IDisposable
     {
         _pending = null;
         PendingVersion = null;
-        if (UpdateFeed.IsGitHubRepository(_feed) && string.IsNullOrEmpty(_token))
+        NeedsToken = UpdateFeed.IsGitHubRepository(_feed) && string.IsNullOrEmpty(_token);
+        if (NeedsToken)
         {
             _manager = null;
             if (Interlocked.Exchange(ref _noTokenLogged, 1) == 0)

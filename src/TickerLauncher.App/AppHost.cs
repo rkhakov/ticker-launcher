@@ -13,6 +13,8 @@ namespace TickerLauncher.App;
 
 public sealed class AppHost
 {
+    internal const string NoUpdates = "Обновлений нет";
+
     private readonly GlobalHotkey _hotkey;
 
     public AppHost(AppSettings settings, JsonSettingsStore store, TickerHistory history, RollingFileLog log, TwConnection connection, GlobalHotkey hotkey)
@@ -23,6 +25,8 @@ public sealed class AppHost
         Log = log;
         Connection = connection;
         _hotkey = hotkey;
+        // App replaces this once the update checker is set up; until then judge by the saved token.
+        UpdateState = string.IsNullOrEmpty(settings.UpdateTokenProtected) ? GitHubFeed.Describe(FeedAccess.NoToken) : NoUpdates;
     }
 
     public AppSettings Settings { get; private set; }
@@ -41,10 +45,38 @@ public sealed class AppHost
 
     public event Action<AppSettings>? SettingsChanged;
 
+    /// <summary>
+    /// The update line of the «Обновления» section: «Обновлений нет», «Скачана версия X — перезапустить»,
+    /// the no-token hint or what the last check reported. App keeps it current, on the UI thread.
+    /// </summary>
+    public string UpdateState { get; private set; }
+
+    /// <summary>The version downloaded and waiting for a restart, or null.</summary>
+    public string? DownloadedUpdate { get; private set; }
+
+    /// <summary>Raised on the UI thread after <see cref="UpdateState"/> changes.</summary>
+    public event Action? UpdateStateChanged;
+
+    public event Action? RestartForUpdateRequested;
+
     /// <summary>Writes the Windows autostart entry. Tests replace it so they never touch the real Run key.</summary>
     internal Action<bool> ApplyAutostart { get; init; } = Autostart.Apply;
 
     public void RequestUpdateCheck() => UpdateCheckRequested?.Invoke();
+
+    public void RequestRestartForUpdate() => RestartForUpdateRequested?.Invoke();
+
+    /// <summary>Nothing is downloaded; <paramref name="state"/> says why or what the last check found.</summary>
+    internal void ShowUpdateState(string state) => SetUpdateState(state, null);
+
+    internal void ShowUpdateDownloaded(string version) => SetUpdateState($"Скачана версия {version} — перезапустить", version);
+
+    private void SetUpdateState(string state, string? downloaded)
+    {
+        UpdateState = state;
+        DownloadedUpdate = downloaded;
+        UpdateStateChanged?.Invoke();
+    }
 
     public void Notify(string message)
     {
