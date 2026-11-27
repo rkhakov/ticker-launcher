@@ -9,6 +9,7 @@ using TickerLauncher.Core.Hotkey;
 using TickerLauncher.Core.Logging;
 using TickerLauncher.Core.Reconnect;
 using TickerLauncher.Core.Settings;
+using TickerLauncher.Core.Text;
 using TickerLauncher.Core.Ticker;
 using Xunit;
 
@@ -462,5 +463,90 @@ public class CoreLogicTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("request without a token must not be sent");
+    }
+
+    [Theory]
+    [InlineData(7497, "paper")]
+    [InlineData(7496, "live")]
+    [InlineData(4002, "порт 4002")]
+    public void ConnectionText_names_account_by_port(int port, string expected) =>
+        Assert.Equal(expected, ConnectionText.Account(port));
+
+    [Theory]
+    [InlineData(true, false, 7497, "TWS подключена · paper")]
+    [InlineData(false, true, 7497, "Подключение к TWS…")]
+    [InlineData(false, false, 7497, "Нет соединения с TWS")]
+    [InlineData(true, false, 4002, "TWS подключена · порт 4002")]
+    public void ConnectionText_footer(bool connected, bool connecting, int port, string expected) =>
+        Assert.Equal(expected, ConnectionText.Footer(connected, connecting, port));
+
+    [Theory]
+    [InlineData(true, false, 7497, "Подключено · paper 7497")]
+    [InlineData(false, true, 7497, "Подключение…")]
+    [InlineData(false, false, 7497, "Нет соединения")]
+    [InlineData(true, false, 4002, "Подключено · порт 4002")]
+    public void ConnectionText_title_pill(bool connected, bool connecting, int port, string expected) =>
+        Assert.Equal(expected, ConnectionText.TitlePill(connected, connecting, port));
+
+    private const string PortNotNumber = "Порт должен быть числом. Для paper обычно 7497, для live — 7496.";
+    private const string PortRange = "Порт должен быть от 1 до 65535.";
+
+    [Theory]
+    [InlineData("7497", true, 7497, "")]
+    [InlineData(" 7496 ", true, 7496, "")]
+    [InlineData("abc", false, 0, PortNotNumber)]
+    [InlineData("0", false, 0, PortRange)]
+    [InlineData("70000", false, 0, PortRange)]
+    public void SettingsFields_port(string text, bool ok, int value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryPort(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
+    }
+
+    [Theory]
+    [InlineData("77", true, 77, "")]
+    [InlineData("abc", false, 0, "clientId должен быть числом, по умолчанию 77.")]
+    [InlineData("-1", false, 0, "clientId должен быть от 0 до 999999.")]
+    [InlineData("1000000", false, 0, "clientId должен быть от 0 до 999999.")]
+    public void SettingsFields_client_id(string text, bool ok, int value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryClientId(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
+    }
+
+    [Theory]
+    [InlineData("", false, "", "Укажите адрес, обычно 127.0.0.1.")]
+    [InlineData(null, false, "", "Укажите адрес, обычно 127.0.0.1.")]
+    [InlineData(" 127.0.0.1 ", true, "127.0.0.1", "")]
+    public void SettingsFields_host(string? text, bool ok, string value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryHost(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
+    }
+
+    [Theory]
+    [InlineData("50", true, 50, "")]
+    [InlineData("0", false, 0, "Размер истории — число от 1 до 200.")]
+    [InlineData("201", false, 0, "Размер истории — число от 1 до 200.")]
+    [InlineData("abc", false, 0, "Размер истории — число от 1 до 200.")]
+    public void SettingsFields_history_size(string text, bool ok, int value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryHistorySize(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
+    }
+
+    [Theory]
+    [InlineData("", true, "", "")]
+    [InlineData("https://example.com/feed.json", true, "https://example.com/feed.json", "")]
+    [InlineData("http://x", false, "", "Канал обновлений — адрес https:// без логина и пароля в ссылке.")]
+    public void SettingsFields_update_url(string text, bool ok, string value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryUpdateUrl(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
     }
 }

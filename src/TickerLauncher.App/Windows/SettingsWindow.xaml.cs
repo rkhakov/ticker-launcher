@@ -288,31 +288,21 @@ public partial class SettingsWindow : Window
         problem = "";
         settings.DisplayGroup = _group;
         settings.Hotkey = HotkeyBox.Text.Trim();
-        settings.Host = HostBox.Text.Trim();
-        if (!int.TryParse(PortBox.Text.Trim(), out var port))
-        {
-            problem = "Порт должен быть числом. Для paper обычно 7497, для live — 7496.";
-            return false;
-        }
-
-        settings.Port = port;
-        if (!int.TryParse(ClientIdBox.Text.Trim(), out var clientId))
-        {
-            problem = "clientId должен быть числом, по умолчанию 77.";
-            return false;
-        }
-
-        settings.ClientId = clientId;
-        if (!int.TryParse(HistoryBox.Text.Trim(), out var history))
-        {
-            problem = "Размер истории — число от 1 до 200.";
-            return false;
-        }
-
-        settings.HistorySize = history;
         settings.Theme = ThemeBox.SelectedIndex == 1 ? "light" : "dark";
         settings.Autostart = AutostartBox.IsChecked == true;
-        settings.UpdateUrl = UpdateUrlBox.Text.Trim();
+
+        if (!SettingsFields.TryHost(HostBox.Text, out var host, out problem)
+            || !SettingsFields.TryPort(PortBox.Text, out var port, out problem)
+            || !SettingsFields.TryClientId(ClientIdBox.Text, out var clientId, out problem)
+            || !SettingsFields.TryHistorySize(HistoryBox.Text, out var history, out problem)
+            || !SettingsFields.TryUpdateUrl(UpdateUrlBox.Text, out var updateUrl, out problem))
+            return false;
+
+        settings.Host = host;
+        settings.Port = port;
+        settings.ClientId = clientId;
+        settings.HistorySize = history;
+        settings.UpdateUrl = updateUrl;
 
         var problems = SettingsValidator.Problems(settings);
         if (problems.Count > 0)
