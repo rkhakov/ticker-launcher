@@ -23,6 +23,7 @@ dotnet run --project src\TickerLauncher.App
 - Установщик и проверку обновления делает `.github/scripts/velopack.ps1` (vpk 1.2.161): упаковывает, ставит, затем обновляет копию через локальный канал `lab-feed`, заданный в `TICKERLAUNCHER_UPDATE_URL`. Подпись и выкладка релиза работают только при наличии секретов CI.
 - Линтера и форматтера нет. Тесты Core и Ib не используют WPF и идут и на Linux; App собирается и тестируется только на Windows. Тесты App, которые трогают `System.Windows.Application`, выполняются через `WpfThread.Run`: это один общий STA-поток, потому что `Application` в процессе одно и привязано к потоку.
 - Дизайн и план редизайна окон лежат в `docs/superpowers/specs` и `docs/superpowers/plans`.
+- Иконку рисует код: `dotnet run tools\make-icon.cs` пересобирает `assets\app.ico` и `assets\icon-1024.png`, а `dotnet run tools\make-icon.cs -- <папка>` ещё кладёт туда `preview.png` со всеми размерами и точкой статуса трея. Сами файлы иконки руками не правятся. Размеры до 48 px выровнены по пикселям, а до 32 px включительно рисуются упрощённо, без лупы.
 
 ## Архитектура
 
