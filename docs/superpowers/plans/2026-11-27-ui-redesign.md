@@ -37,7 +37,7 @@
 
 ---
 
-### Задача 1: палитра Fluent и тема «Как в Windows» в Core
+### Task 1: палитра Fluent и тема «Как в Windows» в Core
 
 **Файлы:**
 - Изменить: `src/TickerLauncher.Core/Theme/UiPalette.cs`
@@ -100,7 +100,7 @@ public void New_settings_follow_windows_theme() => Assert.Equal("system", new Ap
 - [ ] **Шаг 4.** Тот же запуск. Ожидание: все тесты Core зелёные.
 - [ ] **Шаг 5.** Коммит `Add Fluent palette and system theme setting`.
 
-### Задача 2: WPF-UI в приложении и новый ThemeManager
+### Task 2: WPF-UI в приложении и новый ThemeManager
 
 **Файлы:**
 - Изменить: `src/TickerLauncher.App/TickerLauncher.App.csproj` (`<PackageReference Include="WPF-UI" Version="4.3.0" />`)
@@ -142,7 +142,7 @@ public void Resolves_theme(string? theme, bool systemIsDark, bool expectedLight)
 - [ ] **Шаг 4.** Полная проверка и смоук. Ожидание: всё зелёное, старые окна собираются и открываются (пока со старыми стилями).
 - [ ] **Шаг 5.** Коммит `Add WPF-UI 4.3.0 and Fluent theme manager`.
 
-### Задача 3: история с названием компании и биржей
+### Task 3: история с названием компании и биржей
 
 **Файлы:**
 - Изменить: `src/TickerLauncher.Core/History/TickerHistory.cs`
@@ -195,7 +195,7 @@ public void Corrupt_history_starts_empty()
 - [ ] **Шаг 4.** Тот же запуск, затем полная проверка. Ожидание: всё зелёное.
 - [ ] **Шаг 5.** Коммит `Remember company name and exchange in history`.
 
-### Задача 4: тексты статуса и проверка полей настроек
+### Task 4: тексты статуса и проверка полей настроек
 
 **Файлы:**
 - Создать: `src/TickerLauncher.Core/Text/ConnectionText.cs`
@@ -225,7 +225,7 @@ public void Corrupt_history_starts_empty()
 - [ ] **Шаг 4.** Полная проверка. Ожидание: всё зелёное.
 - [ ] **Шаг 5.** Коммит `Move settings field checks and status texts to Core`.
 
-### Задача 5: новая строка ввода тикера
+### Task 5: новая строка ввода тикера
 
 **Файлы:**
 - Изменить: `src/TickerLauncher.App/Windows/LauncherWindow.xaml`, `LauncherWindow.xaml.cs`
@@ -254,7 +254,7 @@ public void Corrupt_history_starts_empty()
 - [ ] **Шаг 4.** Полная проверка и смоук. Открыть `popup-dark.png` и `popup-light.png` и сравнить с макетом. Ожидание: всё зелёное, скриншоты похожи на макет.
 - [ ] **Шаг 5.** Коммит `Redesign ticker popup in Windows 11 style`.
 
-### Задача 6: каркас окна настроек и мгновенное применение
+### Task 6: каркас окна настроек и мгновенное применение
 
 **Файлы:**
 - Изменить: `src/TickerLauncher.App/Windows/SettingsWindow.xaml`, `SettingsWindow.xaml.cs` (переписать)
@@ -296,7 +296,7 @@ public void Corrupt_history_starts_empty()
 - [ ] **Шаг 4.** Полная проверка и смоук. Ожидание: всё зелёное.
 - [ ] **Шаг 5.** Коммит `Settings window shell with navigation and instant apply`.
 
-### Задача 7: раздел «Основное»
+### Task 7: раздел «Основное»
 
 **Файлы:**
 - Создать: `src/TickerLauncher.App/Windows/Settings/GeneralPage.xaml`, `GeneralPage.xaml.cs`
@@ -322,7 +322,7 @@ public void Corrupt_history_starts_empty()
 - [ ] **Шаг 4.** Полная проверка. Ожидание: всё зелёное.
 - [ ] **Шаг 5.** Коммит `Settings: general page`.
 
-### Задача 8: раздел «Подключение»
+### Task 8: раздел «Подключение»
 
 **Файлы:**
 - Создать: `src/TickerLauncher.App/Windows/Settings/ConnectionPage.xaml`, `ConnectionPage.xaml.cs`
@@ -348,7 +348,7 @@ public void Corrupt_history_starts_empty()
 - [ ] **Шаг 4.** Полная проверка, открыть `settings-*-hover.png`. Ожидание: всё зелёное, на hover-скриншотах раздел «Подключение».
 - [ ] **Шаг 5.** Коммит `Settings: connection page`.
 
-### Задача 9: разделы «Обновления» и «О программе»
+### Task 9: разделы «Обновления» и «О программе»
 
 **Файлы:**
 - Создать: `src/TickerLauncher.App/Windows/Settings/UpdatesPage.xaml(.cs)`, `AboutPage.xaml(.cs)`
@@ -382,7 +382,7 @@ public void Corrupt_history_starts_empty()
 - [ ] **Шаг 4.** Полная проверка. Ожидание: всё зелёное.
 - [ ] **Шаг 5.** Коммит `Settings: updates and about pages`.
 
-### Задача 10: уборка, README и итоговая проверка
+### Task 10: уборка, README и итоговая проверка
 
 **Файлы:**
 - Изменить: `src/TickerLauncher.App/Theme/Controls.xaml` (удалить всё, что больше никто не использует; если пусто — удалить файл и ссылку в `App.xaml`)
