@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Interop;
@@ -17,6 +18,13 @@ using TickerLauncher.Core.Settings;
 using TickerLauncher.Ib;
 using Wpf.Ui.Controls;
 using Xunit;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
+using ComboBox = System.Windows.Controls.ComboBox;
+using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
+using Key = System.Windows.Input.Key;
+using ModifierKeys = System.Windows.Input.ModifierKeys;
+using RadioButton = System.Windows.Controls.RadioButton;
+using TextBlock = System.Windows.Controls.TextBlock;
 
 namespace TickerLauncher.App.Tests;
 
@@ -175,6 +183,221 @@ public class SettingsWindowTests
     });
 
     [Fact]
+    public void Clicking_a_group_dot_saves_the_default_group() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.General);
+            var dot = Find<RadioButton>(section, button => AutomationProperties.GetName(button) == "Группа 4")
+                ?? throw new InvalidOperationException("no «Группа 4» dot");
+
+            dot.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+            Assert.Equal(4, host.Settings.DisplayGroup);
+            Assert.Contains("\"displayGroup\": 4", File.ReadAllText(Path.Combine(dir, "settings.json")));
+            Assert.True(dot.IsChecked);
+            Assert.False(Find<RadioButton>(section, button => AutomationProperties.GetName(button) == "Группа 1")!.IsChecked);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void Picking_a_theme_saves_it() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        host.Update(s => s.Theme = "dark");
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.General);
+            var themes = FindDescendant<ComboBox>(section) ?? throw new InvalidOperationException("no theme list");
+            Assert.Equal("Тёмная", ((ComboBoxItem)themes.SelectedItem).Content);
+
+            themes.SelectedItem = themes.Items.OfType<ComboBoxItem>().Single(item => (string)item.Content == "Как в Windows");
+
+            Assert.Equal("system", host.Settings.Theme);
+            Assert.Contains("\"theme\": \"system\"", File.ReadAllText(Path.Combine(dir, "settings.json")));
+        }
+        finally
+        {
+            window.Close();
+            ThemeManager.Apply("dark");
+        }
+    });
+
+    [Fact]
+    public void History_size_out_of_range_shows_the_error_and_is_not_saved() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            var section = (DependencyObject)WaitForSection(window, SettingsPage.General);
+            var box = FindDescendant<NumberBox>(section) ?? throw new InvalidOperationException("no history field");
+            Assert.Equal(30d, box.Value);
+
+            Type(box, "250");
+
+            Assert.Equal(30, host.Settings.HistorySize);
+            Assert.True(StaStartupTests.FindTextOrNull(section, "Размер истории — число от 1 до 200.")?.IsVisible, "the history error is not shown");
+
+            Type(box, "50");
+
+            Assert.Equal(50, host.Settings.HistorySize);
+            Assert.Contains("\"historySize\": 50", File.ReadAllText(Path.Combine(dir, "settings.json")));
+            Assert.False(StaStartupTests.FindTextOrNull(section, "Размер истории — число от 1 до 200.")?.IsVisible ?? false, "the history error stayed");
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void Closing_the_window_applies_a_history_size_still_being_typed() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        TypeAndClose(host, "45");
+        Assert.Equal(45, host.Settings.HistorySize);
+
+        TypeAndClose(host, "250");
+        Assert.Equal(45, host.Settings.HistorySize);
+
+        // Typed without Enter or Tab: the window closes while the text is still in the field.
+        static void TypeAndClose(AppHost host, string text)
+        {
+            var window = new SettingsWindow(host);
+            try
+            {
+                window.Show();
+                var box = FindDescendant<NumberBox>((DependencyObject)WaitForSection(window, SettingsPage.General))
+                    ?? throw new InvalidOperationException("no history field");
+                box.Text = text;
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+    });
+
+    [Fact]
+    public void Recording_a_busy_hotkey_keeps_the_previous_one_and_shows_the_error() => OnWpf(dir =>
+    {
+        GlobalHotkey? other = null;
+        GlobalHotkey? owned = null;
+        GlobalHotkey? probe = null;
+        SettingsWindow? window = null;
+        try
+        {
+            other = AttachedHotkey("TickerLauncherTestOther");
+            Assert.True(other.TryApply(Chord("Ctrl+Alt+F11"), out var otherError), "Ctrl+Alt+F11 is not free on this machine: " + otherError);
+            owned = AttachedHotkey("TickerLauncherTestOwned");
+            var host = NewHost(dir, owned);
+            Assert.True(host.ChangeHotkey(Chord("Ctrl+Alt+F12")).Saved, "Ctrl+Alt+F12 is not free on this machine");
+            window = new SettingsWindow(host);
+            window.Show();
+            var page = (GeneralPage)WaitForSection(window, SettingsPage.General);
+            page.Modifiers = () => ModifierKeys.Control | ModifierKeys.Alt;
+            var change = Find<System.Windows.Controls.Button>(page, button => AutomationProperties.GetName(button) == "Изменить")
+                ?? throw new InvalidOperationException("no «Изменить» button");
+
+            change.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.True(StaStartupTests.FindTextOrNull(page, "Нажмите сочетание")?.IsVisible, "recording did not start");
+            Press(change, Key.F11);
+
+            Assert.Equal("Ctrl+Alt+F12", host.Settings.Hotkey);
+            Assert.Equal("Ctrl+Alt+F12", Saved(dir).Hotkey);
+            var error = Find<TextBlock>(page, text => text.Text.StartsWith("Горячая клавиша не включилась", StringComparison.Ordinal));
+            Assert.True(error?.IsVisible, "the hotkey error is not shown under the hotkey row");
+            Pump(); // the key caps are made on the next layout pass
+            Assert.True(StaStartupTests.FindTextOrNull(page, "F12")?.IsVisible, "the previous chord is not shown");
+            probe = AttachedHotkey("TickerLauncherTestProbe");
+            Assert.False(probe.TryApply(Chord("Ctrl+Alt+F12"), out _), "Ctrl+Alt+F12 was released instead of kept");
+
+            // The other program lets go: the same recording now works.
+            other.Dispose();
+            other = null;
+            change.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Press(change, Key.F11);
+
+            Assert.Equal("Ctrl+Alt+F11", host.Settings.Hotkey);
+            Assert.Equal("Ctrl+Alt+F11", Saved(dir).Hotkey);
+            Assert.False(error!.IsVisible, "the hotkey error stayed after a good recording");
+            Pump();
+            Assert.True(StaStartupTests.FindTextOrNull(page, "F11")?.IsVisible, "the new chord is not shown");
+        }
+        finally
+        {
+            window?.Close();
+            probe?.Dispose();
+            owned?.Dispose();
+            other?.Dispose();
+        }
+    });
+
+    [Fact]
+    public void Recording_gets_F5_although_the_navigation_frame_takes_it() => OnWpf(dir =>
+    {
+        // The host's hotkey window is not attached, so nothing is registered on this machine.
+        var window = new SettingsWindow(NewHost(dir));
+        try
+        {
+            window.Show();
+            var page = (GeneralPage)WaitForSection(window, SettingsPage.General);
+            page.Modifiers = () => ModifierKeys.Control | ModifierKeys.Alt;
+            var change = Find<System.Windows.Controls.Button>(page, button => AutomationProperties.GetName(button) == "Изменить")
+                ?? throw new InvalidOperationException("no «Изменить» button");
+
+            change.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Press(change, Key.F5);
+
+            Assert.NotNull(Find<TextBlock>(page, text => text.IsVisible && text.Text == "Горячая клавиша не включилась: Окно горячей клавиши ещё не готово"));
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void ChangeHotkey_that_cannot_be_saved_keeps_the_previous_chord() => OnWpf(dir =>
+    {
+        GlobalHotkey? owned = null;
+        GlobalHotkey? probe = null;
+        try
+        {
+            owned = AttachedHotkey("TickerLauncherTestOwned");
+            var host = NewHost(dir, owned);
+            Assert.True(host.ChangeHotkey(Chord("Ctrl+Alt+F12")).Saved, "Ctrl+Alt+F12 is not free on this machine");
+
+            SettingsApplyResult result;
+            using (File.Open(Path.Combine(dir, "settings.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+                result = host.ChangeHotkey(Chord("Ctrl+Alt+F11"));
+
+            Assert.False(result.Saved);
+            Assert.StartsWith("Не удалось записать файл настроек", result.Warning);
+            Assert.Equal("Ctrl+Alt+F12", host.Settings.Hotkey);
+            probe = AttachedHotkey("TickerLauncherTestProbe");
+            Assert.False(probe.TryApply(Chord("Ctrl+Alt+F12"), out _), "Ctrl+Alt+F12 was released although the change was not saved");
+            Assert.True(probe.TryApply(Chord("Ctrl+Alt+F11"), out var error), "Ctrl+Alt+F11 stayed registered although it was not saved: " + error);
+        }
+        finally
+        {
+            probe?.Dispose();
+            owned?.Dispose();
+        }
+    });
+
+    [Fact]
     public void Window_frame_follows_the_app_theme() => OnWpf(dir =>
     {
         ThemeManager.Apply("dark");
@@ -260,6 +483,41 @@ public class SettingsWindowTests
         return null;
     }
 
+    private static T? Find<T>(DependencyObject root, Func<T, bool> match) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T found && match(found))
+                return found;
+            if (Find(child, match) is { } deeper)
+                return deeper;
+        }
+
+        return null;
+    }
+
+    /// <summary>Types into the field and confirms with Enter (NumberBox reads the text on Enter or when focus leaves).</summary>
+    private static void Type(NumberBox box, string text)
+    {
+        box.Text = text;
+        RaiseKey(box, Key.Enter, System.Windows.Input.Keyboard.PreviewKeyUpEvent);
+    }
+
+    private static void Press(UIElement target, Key key) => RaiseKey(target, key, System.Windows.Input.Keyboard.PreviewKeyDownEvent);
+
+    private static void RaiseKey(UIElement target, Key key, RoutedEvent routedEvent)
+    {
+        var source = PresentationSource.FromVisual(target) ?? throw new InvalidOperationException("no presentation source");
+        target.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key)
+        {
+            RoutedEvent = routedEvent
+        });
+    }
+
+    /// <summary>What the settings file holds (it escapes '+' in the hotkey, so the text is not compared directly).</summary>
+    private static AppSettings Saved(string dir) => new JsonSettingsStore(Path.Combine(dir, "settings.json")).Load();
+
     private static bool Settled(UIElement section) =>
         section.IsVisible
         && section.Opacity >= 0.999
@@ -283,7 +541,9 @@ public class SettingsWindowTests
                 error = ex;
             }
         }, TimeSpan.FromSeconds(45)), "settings window test hung");
-        Assert.Null(error?.ToString());
+        // Rethrown as is: Assert.Null(error?.ToString()) cut the message to a few words.
+        if (error != null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     private static GlobalHotkey AttachedHotkey(string name)

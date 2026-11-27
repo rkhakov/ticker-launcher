@@ -79,6 +79,22 @@ public sealed class AppHost
     }
 
     /// <summary>
+    /// Registers the chord first and saves it only if Windows gave it. A chord that is taken
+    /// never reaches the file, and the previous one stays registered. If the file cannot be
+    /// written, the previous chord is registered again, so the key that works is the saved one.
+    /// </summary>
+    public SettingsApplyResult ChangeHotkey(HotkeyChord chord)
+    {
+        if (!_hotkey.TryApply(chord, out var error))
+            return new SettingsApplyResult(false, "Горячая клавиша не включилась: " + error);
+
+        var result = Update(s => s.Hotkey = HotkeyParser.Format(chord));
+        if (!result.Saved && HotkeyParser.TryParse(Settings.Hotkey, out var previous, out _))
+            _hotkey.TryApply(previous, out _);
+        return result;
+    }
+
+    /// <summary>
     /// Saves and applies settings. If the file cannot be written, nothing changes and
     /// <see cref="SettingsApplyResult.Saved"/> is false. After a successful save every
     /// step still runs; a step that fails (autostart, hotkey) becomes a warning.
