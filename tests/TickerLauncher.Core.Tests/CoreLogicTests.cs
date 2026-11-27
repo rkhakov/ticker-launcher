@@ -162,7 +162,7 @@ public class CoreLogicTests
         Assert.Equal(77, normalized.ClientId);
         Assert.Equal(30, normalized.HistorySize);
         Assert.Equal("Ctrl+Space", normalized.Hotkey);
-        Assert.Equal("dark", normalized.Theme);
+        Assert.Equal("system", normalized.Theme);
         Assert.Equal("127.0.0.1", normalized.Host);
     }
 
@@ -272,17 +272,35 @@ public class CoreLogicTests
     }
 
     [Fact]
-    public void Button_states_meet_wcag_aa_contrast()
+    public void Fluent_palette_meets_wcag_aa_except_disabled()
     {
         foreach (var light in new[] { false, true })
         {
-            foreach (var pair in UiPalette.ButtonStates(light).Concat(UiPalette.SurfaceText(light)).Concat(UiPalette.GroupChips()))
+            var s = UiPalette.Surfaces(light);
+            var pairs = UiPalette.ButtonStates(light).Concat(UiPalette.SurfaceText(light)).Concat(UiPalette.GroupChips())
+                .Append(new UiPalette.Pair("accent", UiPalette.Accent(light), UiPalette.OnAccent(light)));
+            foreach (var bg in new[] { s["Background"], s["Card"], s["CardHover"] })
+                foreach (var fg in new[] { "Text", "TextSecondary", "TextTertiary", "Danger" })
+                    pairs = pairs.Append(new UiPalette.Pair(fg + " on " + bg, bg, s[fg]));
+            foreach (var pair in pairs)
             {
                 var ratio = UiPalette.Contrast(pair.Background, pair.Foreground);
                 Assert.True(ratio >= UiPalette.MinimumContrast, $"{(light ? "light" : "dark")} {pair.State} {pair.Foreground} on {pair.Background} is {ratio:0.00}");
             }
+            Assert.DoesNotContain(UiPalette.ButtonStates(light), p => p.State.EndsWith("-disabled"));
+            Assert.NotEmpty(UiPalette.DisabledStates(light));
         }
+        Assert.Equal("#60CDFF", UiPalette.Accent(false));
+        Assert.Equal("#005FB8", UiPalette.Accent(true));
     }
+
+    [Theory]
+    [InlineData("system", "system")] [InlineData("SYSTEM", "system")] [InlineData("light", "light")] [InlineData("dark", "dark")] [InlineData("", "system")]
+    public void Theme_accepts_system(string raw, string expected) =>
+        Assert.Equal(expected, SettingsValidator.Normalize(new AppSettings { Theme = raw }).Theme);
+
+    [Fact]
+    public void New_settings_follow_windows_theme() => Assert.Equal("system", new AppSettings().Theme);
 
     [Theory]
     [InlineData("http://updates.example/feed")]

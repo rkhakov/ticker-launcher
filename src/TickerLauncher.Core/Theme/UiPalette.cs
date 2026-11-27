@@ -16,6 +16,15 @@ public static class UiPalette
 
     public static IReadOnlyList<Pair> SurfaceText(bool light) => light ? LightText : DarkText;
 
+    /// <summary>Disabled states are exempt from the contrast requirement.</summary>
+    public static IReadOnlyList<Pair> DisabledStates(bool light) => light ? LightDisabled : DarkDisabled;
+
+    public static string Accent(bool light) => light ? "#005FB8" : "#60CDFF";
+
+    public static string OnAccent(bool light) => light ? "#FFFFFF" : "#000000";
+
+    public static IReadOnlyDictionary<string, string> Surfaces(bool light) => light ? LightSurfaces : DarkSurfaces;
+
     public static string GroupFill(int group) => group switch
     {
         1 => "#E11D74",
@@ -59,45 +68,67 @@ public static class UiPalette
 
     private static readonly Pair[] DarkButtons =
     [
-        new("primary", "#2F5FE0", "#FFFFFF"),
-        new("primary-hover", "#244BB8", "#FFFFFF"),
-        new("primary-pressed", "#1C3C96", "#FFFFFF"),
-        new("primary-disabled", "#2A2A34", "#D0D0D8"),
-        new("primary-focused", "#2F5FE0", "#FFFFFF"),
-        new("secondary", "#2A2A34", "#F4F4F6"),
-        new("secondary-hover", "#3A3A48", "#FFFFFF"),
-        new("secondary-pressed", "#23232C", "#F4F4F6"),
-        new("secondary-disabled", "#222228", "#C8C8D2"),
-        new("secondary-focused", "#2A2A34", "#F4F4F6")
+        new("primary", "#60CDFF", "#000000"),
+        new("primary-hover", "#7AD6FF", "#000000"),
+        new("primary-pressed", "#4FB8E6", "#000000"),
+        new("primary-focused", "#60CDFF", "#000000"),
+        new("secondary", "#2B2B2B", "#FFFFFF"),
+        new("secondary-hover", "#323232", "#FFFFFF"),
+        new("secondary-pressed", "#262626", "#FFFFFF"),
+        new("secondary-focused", "#2B2B2B", "#FFFFFF")
     ];
 
     private static readonly Pair[] LightButtons =
     [
-        new("primary", "#1E4FCC", "#FFFFFF"),
-        new("primary-hover", "#173E9E", "#FFFFFF"),
-        new("primary-pressed", "#12307A", "#FFFFFF"),
-        new("primary-disabled", "#E6E6EC", "#3A3A44"),
-        new("primary-focused", "#1E4FCC", "#FFFFFF"),
-        new("secondary", "#FFFFFF", "#1A1A1E"),
-        new("secondary-hover", "#E4EAF6", "#1A1A1E"),
-        new("secondary-pressed", "#D4DEF2", "#1A1A1E"),
-        new("secondary-disabled", "#E6E6EC", "#3A3A44"),
-        new("secondary-focused", "#FFFFFF", "#1A1A1E")
+        new("primary", "#005FB8", "#FFFFFF"),
+        new("primary-hover", "#0A6BC8", "#FFFFFF"),
+        new("primary-pressed", "#004A92", "#FFFFFF"),
+        new("primary-focused", "#005FB8", "#FFFFFF"),
+        new("secondary", "#FFFFFF", "#1A1A1A"),
+        new("secondary-hover", "#F6F6F6", "#1A1A1A"),
+        new("secondary-pressed", "#EDEDED", "#1A1A1A"),
+        new("secondary-focused", "#FFFFFF", "#1A1A1A")
+    ];
+
+    private static readonly Pair[] DarkDisabled =
+    [
+        new("primary-disabled", "#3A3A3A", "#8A8A8A"),
+        new("secondary-disabled", "#252525", "#7A7A7A")
+    ];
+
+    private static readonly Pair[] LightDisabled =
+    [
+        new("primary-disabled", "#E0E0E0", "#8A8A8A"),
+        new("secondary-disabled", "#F5F5F5", "#9A9A9A")
     ];
 
     private static readonly Pair[] DarkText =
     [
-        new("body", "#16161C", "#F4F4F6"),
-        new("muted", "#16161C", "#C2C2CC"),
-        new("danger", "#16161C", "#FFB4AA"),
-        new("row", "#2E3648", "#F4F4F6")
+        new("body", "#202020", "#FFFFFF"),
+        new("muted", "#202020", "#C5C5C5"),
+        new("danger", "#202020", "#FF99A4"),
+        new("row", "#323232", "#FFFFFF")
     ];
 
     private static readonly Pair[] LightText =
     [
-        new("body", "#F7F6F3", "#1A1A1E"),
-        new("muted", "#F7F6F3", "#3E3E48"),
-        new("danger", "#F7F6F3", "#9F1C14"),
-        new("row", "#E4EAF6", "#1A1A1E")
+        new("body", "#F3F3F3", "#1A1A1A"),
+        new("muted", "#F3F3F3", "#5D5D5D"),
+        new("danger", "#F3F3F3", "#C42B1C"),
+        new("row", "#F6F6F6", "#1A1A1A")
     ];
+
+    private static readonly Dictionary<string, string> DarkSurfaces = new()
+    {
+        ["Background"] = "#202020", ["Card"] = "#2B2B2B", ["CardHover"] = "#323232",
+        ["Text"] = "#FFFFFF", ["TextSecondary"] = "#C5C5C5", ["TextTertiary"] = "#9D9D9D",
+        ["Danger"] = "#FF99A4", ["Success"] = "#6CCB5F", ["Warning"] = "#FCE100", ["Divider"] = "#3A3A3A"
+    };
+
+    private static readonly Dictionary<string, string> LightSurfaces = new()
+    {
+        ["Background"] = "#F3F3F3", ["Card"] = "#FFFFFF", ["CardHover"] = "#F6F6F6",
+        ["Text"] = "#1A1A1A", ["TextSecondary"] = "#5D5D5D", ["TextTertiary"] = "#6B6B6B",
+        ["Danger"] = "#C42B1C", ["Success"] = "#0F7B0F", ["Warning"] = "#9D5D00", ["Divider"] = "#E5E5E5"
+    };
 }

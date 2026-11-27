@@ -26,7 +26,12 @@ public static class SettingsValidator
         if (normalized.HistorySize is < 1 or > 200)
             normalized.HistorySize = 30;
 
-        normalized.Theme = string.Equals(normalized.Theme, "light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark";
+        normalized.Theme = (normalized.Theme ?? "").Trim().ToLowerInvariant() switch
+        {
+            "light" => "light",
+            "dark" => "dark",
+            _ => "system"
+        };
         normalized.UpdateUrl = string.IsNullOrWhiteSpace(source.UpdateUrl) ? "" : source.UpdateUrl.Trim().TrimEnd('/');
         if (!UpdateFeed.IsAcceptableFeed(normalized.UpdateUrl))
             normalized.UpdateUrl = "";
@@ -57,7 +62,8 @@ public static class SettingsValidator
         if (!Hotkey.HotkeyParser.TryParse(settings.Hotkey, out _, out _))
             problems.Add("hotkey");
         if (!string.Equals(settings.Theme, "dark", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(settings.Theme, "light", StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(settings.Theme, "light", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(settings.Theme, "system", StringComparison.OrdinalIgnoreCase))
             problems.Add("theme");
         if (!UpdateFeed.IsAcceptableFeed(settings.UpdateUrl))
             problems.Add("updateUrl");
