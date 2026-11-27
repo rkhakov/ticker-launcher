@@ -115,7 +115,7 @@ public void New_settings_follow_windows_theme() => Assert.Equal("system", new Ap
   - `ThemeManager.Resolve(string? theme, bool systemIsDark) : bool light` — чистая функция;
   - `ThemeManager.Apply(string? theme)` — та же сигнатура, что сейчас;
   - `ThemeManager.EnsureResources(System.Windows.Application app)` — добавляет словари WPF-UI и наши ключи, если их нет;
-  - `ThemeManager.Watch(System.Windows.Window window)` — подписывает окно на смену темы Windows, когда тема `system`;
+  - слежение за темой Windows на уровне приложения (решение R7, после ревью): `Apply` при первом вызове один раз подписывается на смену темы Windows. Пока выбранная тема `system`, при смене он заново применяет тему через диспетчер приложения (с проверкой, что `Application.Current` не `null`). Окна ничего не вызывают. Смена, случившаяся, пока ни одно окно не открыто, тоже применяется. Отдельного `Watch(Window)` нет;
   - ключи ресурсов `Group1..Group7`, `Group1Text..Group7Text`, `AppAccent`, `AppTextSecondary`, `AppTextTertiary`, `AppDanger`, `AppSuccess`, `AppWarning` (кисти);
   - старые ключи, на которых держатся нынешние окна до задач 5–9 (`Card`, `Section`, `CardBorder`, `Text`, `Muted`, `Accent`, `Input`, `InputBorder`, `Row`, `RowHover`, `RowSelected`, `Danger`, `Ok`, `FocusRing`, `Scroll*`, `Primary*`, `Secondary*`), `Apply` продолжает выставлять для обеих тем, беря значения из `UiPalette`. Удаляет их задача 10.
 
@@ -266,7 +266,7 @@ public void Corrupt_history_starts_empty()
 - Тест: `tests/TickerLauncher.App.Tests/StaStartupTests.cs`, `tests/TickerLauncher.App.Tests/SettingsWindowTests.cs` (создать)
 
 **Интерфейсы:**
-- Потребляет: `ConnectionText.TitlePill` (задача 4), `ThemeManager.Watch` (задача 2).
+- Потребляет: `ConnectionText.TitlePill` (задача 4). За темой Windows приложение следит само (задача 2, решение R7), окну ничего вызывать не нужно.
 - Даёт:
   - `public enum SettingsPage { General, Connection, Updates, About }`;
   - `SettingsWindow(AppHost host)` — `ui:FluentWindow` с `ui:TitleBar`, плашкой статуса `ConnectionText.TitlePill` и `ui:NavigationView` с четырьмя пунктами («Основное», «Подключение», «Обновления», «О программе»);

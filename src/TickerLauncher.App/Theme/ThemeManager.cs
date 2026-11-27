@@ -11,6 +11,13 @@ namespace TickerLauncher.App.Theme;
 public static class ThemeManager
 {
     private static string? _currentTheme;
+    private static bool _subscribed;
+
+    /// <summary>Test seam: whether Windows currently uses the dark theme.</summary>
+    internal static Func<bool> SystemIsDark { get; set; } = () => ApplicationThemeManager.GetSystemTheme() != SystemTheme.Light;
+
+    /// <summary>The theme resolved by the last Apply (true = light).</summary>
+    internal static bool? AppliedLight { get; private set; }
 
     /// <summary>"light" is light, "dark" (and anything unknown or null) is dark, "system" follows Windows.</summary>
     public static bool Resolve(string? theme, bool systemIsDark)
@@ -40,9 +47,10 @@ public static class ThemeManager
 
     public static void Apply(string? theme)
     {
+        Subscribe();
         _currentTheme = theme;
-        var systemIsDark = ApplicationThemeManager.GetSystemTheme() != SystemTheme.Light;
-        var light = Resolve(theme, systemIsDark);
+        var light = Resolve(theme, SystemIsDark());
+        AppliedLight = light;
         var appTheme = light ? ApplicationTheme.Light : ApplicationTheme.Dark;
 
         ApplicationThemeManager.Apply(appTheme, WindowBackdropType.Mica, false);
@@ -66,23 +74,26 @@ public static class ThemeManager
         ApplyLegacy(light, surfaces);
     }
 
-    /// <summary>
-    /// Re-applies the theme when Windows switches light/dark while the setting is "system".
-    /// SystemThemeWatcher is not used: it overrides an explicit dark or light choice and the fixed accent.
-    /// </summary>
-    public static void Watch(System.Windows.Window window)
+    /// <summary>Re-applies the theme if the selected theme is "system". Runs on the UI thread.</summary>
+    internal static void ReapplyIfSystem()
     {
-        void OnPreferenceChanged(object? sender, UserPreferenceChangedEventArgs args)
+        if (string.Equals(_currentTheme, "system", StringComparison.OrdinalIgnoreCase))
+            Apply(_currentTheme);
+    }
+
+    // One app-level subscription, made by the first Apply. SystemThemeWatcher is not used: it is
+    // per-window and overrides an explicit dark or light choice and the fixed accent.
+    private static void Subscribe()
+    {
+        if (_subscribed)
+            return;
+        _subscribed = true;
+        SystemEvents.UserPreferenceChanged += (_, args) =>
         {
             if (args.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle))
                 return;
-            if (!string.Equals(_currentTheme, "system", StringComparison.OrdinalIgnoreCase))
-                return;
-            window.Dispatcher.BeginInvoke(() => Apply(_currentTheme));
-        }
-
-        SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
-        window.Closed += (_, _) => SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(ReapplyIfSystem);
+        };
     }
 
     // Keys used by the old windows until tasks 5-9 replace them; task 10 deletes this.

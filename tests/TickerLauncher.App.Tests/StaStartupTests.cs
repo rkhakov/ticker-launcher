@@ -15,6 +15,7 @@ using Xunit;
 
 namespace TickerLauncher.App.Tests;
 
+[Collection("Wpf")]
 public class StaStartupTests
 {
     [Fact]
@@ -59,8 +60,7 @@ public class StaStartupTests
     public void Launcher_and_settings_windows_can_be_shown_on_an_sta_thread()
     {
         Exception? error = null;
-        var done = new ManualResetEventSlim(false);
-        var thread = new Thread(() =>
+        Assert.True(WpfThread.Run(() =>
         {
             try
             {
@@ -115,15 +115,7 @@ public class StaStartupTests
             {
                 error = ex;
             }
-            finally
-            {
-                done.Set();
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.IsBackground = true;
-        thread.Start();
-        Assert.True(done.Wait(TimeSpan.FromSeconds(45)), "STA window construction hung");
+        }, TimeSpan.FromSeconds(45)), "STA window construction hung");
         Assert.Null(error?.ToString());
     }
 
