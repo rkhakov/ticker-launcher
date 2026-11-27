@@ -21,6 +21,8 @@ public class ConnectionTests
         Assert.Equal(1, result.Group);
         Assert.Equal(265598, result.ConId);
         Assert.Equal("265598@SMART", result.ContractInfo);
+        Assert.Equal("APPLE INC", result.LongName);
+        Assert.Equal("NASDAQ", result.PrimaryExchange);
 
         var request = Assert.Single(server.ContractRequests, item => item.Symbol == "AAPL");
         Assert.Equal("AAPL", request.Symbol);

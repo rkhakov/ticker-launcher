@@ -16,6 +16,30 @@ namespace TickerLauncher.Core.Tests;
 
 public class CoreLogicTests
 {
+    [Fact]
+    public void History_keeps_company_name_and_reads_legacy_file()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "tl-hist-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "history.json");
+        File.WriteAllText(path, "[\"MSFT\",\"brk.b\"]");
+        var history = new TickerHistory(10, path);
+        Assert.Equal(["MSFT", "BRK B"], history.Items);
+        Assert.Equal(new HistoryEntry("MSFT", "", ""), history.Find("msft"));
+
+        history.Remember("AAPL", "Apple Inc.", "NASDAQ");
+        history.Remember("aapl");
+        Assert.Equal(new HistoryEntry("AAPL", "Apple Inc.", "NASDAQ"), new TickerHistory(10, path).Find("AAPL"));
+    }
+
+    [Fact]
+    public void Corrupt_history_starts_empty()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "tl-bad-" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(path, "{ not json");
+        Assert.Empty(new TickerHistory(10, path).Items);
+    }
+
     [Theory]
     [InlineData("aapl", "AAPL", 1, false)]
     [InlineData("  Msft ", "MSFT", 1, false)]

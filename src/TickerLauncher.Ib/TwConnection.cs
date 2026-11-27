@@ -24,7 +24,9 @@ public sealed record LaunchResult(
     string ContractInfo,
     LaunchError Error,
     string Message,
-    bool Confirmed = false)
+    bool Confirmed = false,
+    string LongName = "",
+    string PrimaryExchange = "")
 {
     public static LaunchResult Fail(LaunchError error, string? detail = null) =>
         new(false, "", 0, 0, "", error, UserText.For(error, detail));
@@ -220,7 +222,8 @@ public sealed class TwConnection : IAsyncDisposable
         var message = confirmed
             ? $"TWS подтвердил {selection.Contract.Symbol} в группе {parsed.DisplayGroup}"
             : $"TWS не подтвердил — окна не привязаны к группе {parsed.DisplayGroup}?";
-        return new LaunchResult(true, selection.Contract.Symbol, parsed.DisplayGroup, selection.Contract.ConId, contractInfo, LaunchError.None, message, confirmed);
+        return new LaunchResult(true, selection.Contract.Symbol, parsed.DisplayGroup, selection.Contract.ConId, contractInfo, LaunchError.None, message, confirmed,
+            selection.Contract.LongName, selection.Contract.PrimaryExchange);
     }
 
     /// <summary>

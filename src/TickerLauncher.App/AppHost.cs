@@ -54,7 +54,7 @@ public sealed class AppHost
         var result = await Connection.LaunchAsync(text);
         if (result.Ok)
         {
-            History.Remember(result.Symbol);
+            History.Remember(result.Symbol, result.LongName, result.PrimaryExchange);
             if (History.LastSaveError is { } historyError)
                 Log.Error("history save: " + historyError.Message);
             Log.Info($"group {result.Group} {result.ContractInfo} confirmed={result.Confirmed}");
