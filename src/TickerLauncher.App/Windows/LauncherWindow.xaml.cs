@@ -25,6 +25,8 @@ public partial class LauncherWindow : Window
     private bool _acceptDeactivate;
     private bool _closing;
     private int _closeVersion;
+    private int _shown;
+    private CancellationTokenSource? _launch;
 
     public LauncherWindow(AppHost host)
     {
@@ -48,6 +50,9 @@ public partial class LauncherWindow : Window
             _previous = previousForeground;
         _openedUtc = DateTime.UtcNow;
         _acceptDeactivate = false;
+        // A launch still running belongs to the popup that was closed; this one takes Enter at once.
+        _shown++;
+        _busy = false;
         _session = new SuggestionSession(_host.History, _host.Settings.DisplayGroup);
         _suppress = true;
         Input.Text = "";
@@ -106,6 +111,12 @@ public partial class LauncherWindow : Window
 
     /// <summary>The window that gets focus back when the popup closes.</summary>
     internal IntPtr ReturnFocusTo => _previous;
+
+    /// <summary>Gives focus back to a window. Tests record the calls instead.</summary>
+    internal Action<IntPtr> RestoreFocus { get; set; } = NativeWin.RestoreForeground;
+
+    /// <summary>How long a close waits for its transparent frame when WPF renders nothing.</summary>
+    internal TimeSpan CloseFallback { get; set; } = TimeSpan.FromMilliseconds(200);
 
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
@@ -192,18 +203,31 @@ public partial class LauncherWindow : Window
             return;
 
         _busy = true;
+        // A launch can outlive its popup: Esc or a click away closes it and the hotkey opens a new one.
+        // Its result then belongs to nobody: it must not write into the popup open now or close it.
+        var shown = _shown;
+        // The ticker typed last is the one TWS shows: a new launch cancels one still on its way. Closing the
+        // popup does not cancel, so Enter and then a click into TWS still opens the ticker.
+        _launch?.Cancel();
+        var launch = _launch = new CancellationTokenSource();
         var text = _session.TextForEnter();
         SetError("");
         StatusLine.Text = "Проверяю тикер…";
         try
         {
-            var result = await _host.LaunchAsync(text);
+            var result = await _host.LaunchAsync(text, launch.Token);
+            // Replaced by a newer launch: that one reports.
+            if (launch.IsCancellationRequested)
+                return;
             _host.Notify(result.Message);
+            if (shown != _shown)
+                return;
             if (result.Ok && result.Confirmed)
             {
                 StatusLine.Text = result.Message;
                 await Task.Delay(600);
-                ClosePopup();
+                if (shown == _shown)
+                    ClosePopup();
                 return;
             }
 
@@ -213,15 +237,22 @@ public partial class LauncherWindow : Window
             UpdateStatus();
             Input.Focus();
         }
+        catch (OperationCanceledException) when (launch.IsCancellationRequested)
+        {
+            // Replaced by a newer launch before it reached TWS: nothing was sent.
+        }
         catch (Exception ex)
         {
             _host.Log.Error("launch failed: " + ex.Message);
+            if (shown != _shown)
+                return;
             SetError("Не удалось связаться с TWS");
             UpdateStatus();
         }
         finally
         {
-            _busy = false;
+            if (shown == _shown)
+                _busy = false;
         }
     }
 
@@ -238,14 +269,17 @@ public partial class LauncherWindow : Window
         if (DateTime.UtcNow - _openedUtc < TimeSpan.FromMilliseconds(200))
             return;
         _host.Log.Info("popup closed on deactivate");
-        ClosePopup();
+        // The user clicked another window or switched to one: focus is already where they put it.
+        // Sending it back to the window from before the popup would pull them out of that window,
+        // or flash its taskbar button when Windows refuses.
+        ClosePopup(restoreFocus: false);
     }
 
     // The window is layered (AllowsTransparency), and Show puts its last rendered frame back on screen
     // until WPF renders a new one. So the content goes transparent first and the window hides only
     // after that frame was rendered; otherwise the previous popup flashes for a frame on the next open.
     // Focus goes back at once: the hotkey pressed meanwhile then sees the right foreground window.
-    private void ClosePopup()
+    private void ClosePopup(bool restoreFocus = true)
     {
         if (!IsVisible || _closing)
             return;
@@ -254,13 +288,14 @@ public partial class LauncherWindow : Window
         var close = ++_closeVersion;
         Shell.BeginAnimation(OpacityProperty, null);
         Shell.Opacity = 0;
-        NativeWin.RestoreForeground(_previous);
+        if (restoreFocus)
+            RestoreFocus(_previous);
 
         var frames = 0;
         var finished = false;
         // If WPF renders nothing (the desktop is locked, say), the popup still hides; the next open
         // may then flash the old frame once, as it did before this wait existed.
-        var fallback = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        var fallback = new DispatcherTimer { Interval = CloseFallback };
         void OnRendering(object? sender, EventArgs e)
         {
             // The first callback renders the transparent content, the second comes a frame later.

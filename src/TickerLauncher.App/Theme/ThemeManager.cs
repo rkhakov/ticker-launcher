@@ -13,7 +13,12 @@ public static class ThemeManager
     private static bool _subscribed;
 
     /// <summary>Test seam: whether Windows currently uses the dark theme.</summary>
-    internal static Func<bool> SystemIsDark { get; set; } = () => ApplicationThemeManager.GetSystemTheme() != SystemTheme.Light;
+    internal static Func<bool> SystemIsDark { get; set; } = () =>
+    {
+        // ApplicationThemeManager.GetSystemTheme returns WPF-UI's cached copy, which only its Apply refreshes.
+        SystemThemeManager.UpdateSystemThemeCache();
+        return SystemThemeManager.GetCachedSystemTheme() != SystemTheme.Light;
+    };
 
     /// <summary>The theme resolved by the last Apply (true = light).</summary>
     internal static bool? AppliedLight { get; private set; }
@@ -87,11 +92,17 @@ public static class ThemeManager
         SetColor("TextOnAccentFillColorSecondary", UiPalette.OnAccent(light));
     }
 
-    /// <summary>Re-applies the theme if the selected theme is "system". Runs on the UI thread.</summary>
+    /// <summary>
+    /// Re-applies the theme if the selected theme is "system" and Windows switched between light and
+    /// dark. Windows reports many other changes the same way (wallpaper, accent). Runs on the UI thread.
+    /// </summary>
     internal static void ReapplyIfSystem()
     {
-        if (string.Equals(_currentTheme, "system", StringComparison.OrdinalIgnoreCase))
-            Apply(_currentTheme);
+        if (!string.Equals(_currentTheme, "system", StringComparison.OrdinalIgnoreCase))
+            return;
+        if (Resolve(_currentTheme, SystemIsDark()) == AppliedLight)
+            return;
+        Apply(_currentTheme);
     }
 
     // One app-level subscription, made by the first Apply. SystemThemeWatcher is not used: it is

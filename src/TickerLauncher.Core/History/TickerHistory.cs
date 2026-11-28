@@ -11,6 +11,7 @@ public sealed class TickerHistory
     private readonly string? _path;
     private readonly List<HistoryEntry> _items = [];
     private int _capacity;
+    private bool _unreadable;
 
     public TickerHistory(int capacity, string? path = null)
     {
@@ -97,8 +98,16 @@ public sealed class TickerHistory
 
             Trim();
         }
+        catch (UnauthorizedAccessException)
+        {
+            // History is a convenience: a file the app may not read starts it empty. It is not written
+            // over either, so the old history is back once its access is fixed.
+            _items.Clear();
+            _unreadable = true;
+        }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException)
         {
+            // A damaged file starts the history empty.
             _items.Clear();
         }
     }
@@ -115,7 +124,7 @@ public sealed class TickerHistory
 
     private void Save()
     {
-        if (string.IsNullOrEmpty(_path))
+        if (string.IsNullOrEmpty(_path) || _unreadable)
             return;
 
         // History is a convenience. A locked or read-only file (OneDrive sync, antivirus)

@@ -7,6 +7,9 @@
     <LangVersion>12</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="TickerLauncher.Ib.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\IBApi\IBApi.csproj" />
     <ProjectReference Include="..\TickerLauncher.Core\TickerLauncher.Core.csproj" />
   </ItemGroup>

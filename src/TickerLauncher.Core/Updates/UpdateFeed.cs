@@ -13,9 +13,9 @@ public static class UpdateFeed
     public static string Resolve(string? configured, string? environmentOverride)
     {
         // Velopack applies whatever the feed serves, unsigned. An override is honoured only
-        // for a local folder (CI lab feed) or https without credentials, never plain http.
-        if (!string.IsNullOrWhiteSpace(environmentOverride) && IsAcceptableOverride(environmentOverride))
-            return environmentOverride.Trim();
+        // for a folder on a local disk (CI lab feed) or https without credentials, never plain http.
+        if (TryOverride(environmentOverride, out var overridden))
+            return overridden;
 
         if (string.IsNullOrWhiteSpace(configured) || !IsAcceptableFeed(configured))
             return DefaultRepoUrl;
@@ -35,23 +35,56 @@ public static class UpdateFeed
     }
 
     /// <summary>
-    /// TICKERLAUNCHER_UPDATE_URL may point at a local folder or file:// path, or at an
-    /// https URL that passes <see cref="IsAcceptableFeed"/>. Anything else is ignored.
+    /// TICKERLAUNCHER_UPDATE_URL may point at a folder on a local disk, as a path or a file:// URL,
+    /// or at an https URL that passes <see cref="IsAcceptableFeed"/>. Anything else is ignored,
+    /// a network share included: what it serves would be installed unsigned as well.
     /// </summary>
-    public static bool IsAcceptableOverride(string? value)
+    public static bool IsAcceptableOverride(string? value) => TryOverride(value, out _);
+
+    /// <summary>The feed an acceptable override names: the https URL, or the folder path (Velopack reads a path, not a file:// URL).</summary>
+    private static bool TryOverride(string? value, out string feed)
     {
+        feed = "";
         if (string.IsNullOrWhiteSpace(value))
             return false;
         var trimmed = value.Trim();
 
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        var parsed = Uri.TryCreate(trimmed, UriKind.Absolute, out var uri);
+        if (parsed && !uri!.IsFile)
         {
-            if (uri.IsFile)
-                return uri.IsUnc || Path.IsPathFullyQualified(uri.LocalPath);
-            return IsAcceptableFeed(trimmed);
+            if (!IsAcceptableFeed(trimmed))
+                return false;
+            feed = trimmed;
+            return true;
         }
 
-        return Path.IsPathFullyQualified(trimmed);
+        if (parsed && (uri!.IsUnc || !string.IsNullOrEmpty(uri.Host)))
+            return false;
+        var path = parsed && trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ? uri!.LocalPath : trimmed;
+        if (!Path.IsPathFullyQualified(path))
+            return false;
+        if (OperatingSystem.IsWindows() ? !IsOnLocalDrive(path) : path.StartsWith("//", StringComparison.Ordinal))
+            return false;
+        feed = path;
+        return true;
+    }
+
+    /// <summary>
+    /// Only the X:\ form on a drive of this computer. Windows has other spellings of a share
+    /// (\\server, \\?\UNC, \??\UNC), and a mapped drive letter can be one too.
+    /// </summary>
+    private static bool IsOnLocalDrive(string path)
+    {
+        if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] is not ('\\' or '/'))
+            return false;
+        try
+        {
+            return new DriveInfo(path[..1]).DriveType is DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     public static bool IsGitHubRepository(string url)

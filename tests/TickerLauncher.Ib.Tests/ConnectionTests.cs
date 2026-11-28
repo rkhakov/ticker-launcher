@@ -46,6 +46,7 @@ public class ConnectionTests
     {
         // Only group 1 exists at connect, so every launch below subscribes a new group
         // (writes the subscription map) while the pump thread publishes group updates.
+        // Launches run one at a time; this checks the pump side and the order of results.
         using var server = new FakeTwsServer(Catalog(), groups: "1");
         await using var connection = Connection(server.Port);
         connection.Start();
@@ -59,6 +60,110 @@ public class ConnectionTests
         Assert.All(results, result => Assert.True(result.Ok, result.Message));
         Assert.Equal(LinkState.Connected, connection.State);
         Assert.Equal(Enumerable.Range(1, 7), connection.DisplayGroups.Select(row => row.GroupId));
+    }
+
+    [Fact]
+    public async Task Two_launches_into_one_group_both_confirm_and_the_later_one_stays()
+    {
+        // A group has one subscription request id. Launches that overlap on it would take each
+        // other's confirmation, and their updates could reach TWS in either order.
+        using var server = new FakeTwsServer(Catalog());
+        await using var connection = Connection(server.Port);
+        connection.Start();
+        Assert.True(await Until(() => connection.State == LinkState.Connected));
+
+        var first = connection.LaunchAsync("aapl");
+        var second = connection.LaunchAsync("msft");
+        var results = await Task.WhenAll(first, second);
+
+        Assert.All(results, result => Assert.True(result.Confirmed, result.Message));
+        Assert.Equal("272093@SMART", server.Updates.Last(update => update.Applied).ContractInfo);
+    }
+
+    [Fact]
+    public async Task A_launch_cancelled_while_it_waits_for_TWS_sends_nothing()
+    {
+        using var server = new FakeTwsServer(Catalog());
+        await using var connection = Connection(server.Port);
+        using var cancel = new CancellationTokenSource();
+        var abandoned = connection.LaunchAsync("aapl", cancel.Token); // not started yet: it waits for the link
+
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+        connection.Start();
+        Assert.True(await Until(() => connection.State == LinkState.Connected));
+        var result = await connection.LaunchAsync("msft");
+
+        Assert.True(result.Confirmed, result.Message);
+        Assert.DoesNotContain(server.Updates, update => update.ContractInfo == "265598@SMART");
+    }
+
+    [Fact]
+    public async Task A_launch_cancelled_during_its_contract_lookup_sends_nothing()
+    {
+        using var server = new FakeTwsServer(Catalog()) { HoldContractEnd = new ManualResetEventSlim(false) };
+        await using var connection = Connection(server.Port);
+        connection.Start();
+        Assert.True(await Until(() => connection.State == LinkState.Connected));
+        using var cancel = new CancellationTokenSource();
+
+        var abandoned = connection.LaunchAsync("aapl", cancel.Token);
+        Assert.True(await Until(() => Snapshot(server.ContractRequests).Any(request => request.Symbol == "AAPL")));
+        cancel.Cancel();
+        server.HoldContractEnd.Set();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+        Assert.DoesNotContain(Snapshot(server.Updates), update => update.ContractInfo == "265598@SMART");
+    }
+
+    [Fact]
+    public async Task A_launch_cancelled_after_its_update_was_sent_keeps_its_own_confirmation()
+    {
+        // Its echo is on the way. If it stopped waiting, the next launch into the group would take that echo.
+        using var server = new FakeTwsServer(Catalog()) { HoldUpdateEcho = new ManualResetEventSlim(false) };
+        await using var connection = Connection(server.Port);
+        connection.Start();
+        Assert.True(await Until(() => connection.State == LinkState.Connected));
+        using var cancel = new CancellationTokenSource();
+
+        var first = connection.LaunchAsync("aapl", cancel.Token);
+        Assert.True(await Until(() => Snapshot(server.Updates).Any(update => update.ContractInfo == "265598@SMART")));
+        cancel.Cancel();
+        var second = connection.LaunchAsync("msft");
+        server.HoldUpdateEcho.Set();
+
+        var sent = await first;
+        var next = await second;
+        Assert.True(sent.Confirmed, sent.Message);
+        Assert.Equal(265598, sent.ConId);
+        Assert.True(next.Confirmed, next.Message);
+        Assert.Equal("272093@SMART", Snapshot(server.Updates).Last(update => update.Applied).ContractInfo);
+    }
+
+    // The server thread adds to these lists; a copy is enough for polling.
+    private static List<T> Snapshot<T>(List<T> items) => items.ToList();
+
+    [Fact]
+    public async Task A_callback_that_throws_is_logged_as_an_error_and_the_link_keeps_working()
+    {
+        using var server = new FakeTwsServer(Catalog());
+        await using var connection = Connection(server.Port);
+        var errors = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var thrown = 0;
+        // ApiTrace runs inside the callback on the pump thread, so a throwing subscriber throws there.
+        connection.ApiTrace += line =>
+        {
+            if (line.StartsWith("displayGroupList(", StringComparison.Ordinal) && Interlocked.Exchange(ref thrown, 1) == 0)
+                throw new InvalidOperationException("subscriber");
+        };
+        connection.ApiError += errors.Enqueue;
+
+        connection.Start();
+        Assert.True(await Until(() => connection.State == LinkState.Connected));
+        var result = await connection.LaunchAsync("aapl");
+
+        Assert.True(result.Confirmed, result.Message);
+        Assert.Contains(errors, line => line.StartsWith("tws pump:", StringComparison.Ordinal) && line.Contains("subscriber", StringComparison.Ordinal));
     }
 
     [Fact]

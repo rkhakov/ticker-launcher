@@ -332,6 +332,12 @@ public class CoreLogicTests
     [InlineData("ftp://updates.example/feed")]
     [InlineData("https://user:secret@updates.example/feed")]
     [InlineData("relative\\feed")]
+    [InlineData(@"\\fileserver\share\feed")]
+    [InlineData("//fileserver/share/feed")]
+    [InlineData("file://fileserver/share/feed")]
+    [InlineData(@"\\?\UNC\fileserver\share\feed")]
+    [InlineData(@"\??\UNC\fileserver\share\feed")]
+    [InlineData(@"\??\C:\feed")]
     public void Update_override_rejects_insecure_or_ambiguous_sources(string value)
     {
         Assert.False(UpdateFeed.IsAcceptableOverride(value));
@@ -348,6 +354,14 @@ public class CoreLogicTests
     }
 
     [Fact]
+    public void Update_override_given_as_a_file_url_resolves_to_the_folder()
+    {
+        // Velopack reads a folder path, not a file:// URL.
+        var folder = Path.Combine(Path.GetTempPath(), "tl-feed");
+        Assert.Equal(folder, UpdateFeed.Resolve(null, new Uri(folder).AbsoluteUri));
+    }
+
+    [WindowsFact]
     public void History_survives_a_locked_file()
     {
         var directory = Path.Combine(Path.GetTempPath(), "tl-history-" + Guid.NewGuid().ToString("N"));
@@ -400,6 +414,107 @@ public class CoreLogicTests
         }
     }
 
+    [WindowsFact]
+    public void Log_keeps_its_old_files_while_the_full_one_cannot_be_rolled()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "tl-log-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "app.log");
+        File.WriteAllText(path + ".1", "old one");
+        File.WriteAllText(path + ".2", "old two");
+        File.WriteAllText(path, new string('x', 300));
+        try
+        {
+            using var log = new RollingFileLog(path, maxBytes: 256, maxFiles: 3);
+            // Another process keeps the full file open: appending still works, renaming it does not.
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                for (var index = 0; index < 10; index++)
+                    log.Info("while held " + index);
+            }
+
+            var rolled = Directory.GetFiles(directory, "app.log.*").Select(File.ReadAllText).ToList();
+            Assert.Contains("old one", rolled);
+            Assert.Contains("old two", rolled);
+            Assert.Contains("while held 9", File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [WindowsFact]
+    public void Log_keeps_the_full_file_when_a_roll_stops_halfway()
+    {
+        // The full file is already moved aside when an older one cannot be shifted (a viewer holds it).
+        // The next roll must finish that one, not overwrite it.
+        var directory = Path.Combine(Path.GetTempPath(), "tl-log-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "app.log");
+        File.WriteAllText(path + ".1", "old one");
+        try
+        {
+            using var log = new RollingFileLog(path, maxBytes: 256, maxFiles: 3, rollRetry: TimeSpan.Zero);
+            using (new FileStream(path + ".1", FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                for (var index = 0; index < 20; index++)
+                    log.Info("line " + index);
+            }
+
+            log.Info("line 20");
+
+            var text = string.Concat(Directory.GetFiles(directory).Select(File.ReadAllText));
+            for (var index = 0; index <= 20; index++)
+                Assert.Contains("line " + index + Environment.NewLine, text);
+            Assert.Contains("old one", text);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [WindowsFact]
+    public void History_that_cannot_be_read_starts_empty()
+    {
+        if (!OperatingSystem.IsWindows())
+            return; // [WindowsFact] skips it already; this tells the platform analyzer (CA1416)
+        var directory = Path.Combine(Path.GetTempPath(), "tl-history-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "history.json");
+        File.WriteAllText(path, "[\"AAPL\"]");
+        var file = new FileInfo(path);
+        var security = file.GetAccessControl();
+        var denyRead = new System.Security.AccessControl.FileSystemAccessRule(
+            System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+            System.Security.AccessControl.FileSystemRights.ReadData,
+            System.Security.AccessControl.AccessControlType.Deny);
+        security.AddAccessRule(denyRead);
+        file.SetAccessControl(security);
+        try
+        {
+            var history = new TickerHistory(10, path);
+            Assert.Empty(history.Items);
+            history.Remember("MSFT");
+        }
+        finally
+        {
+            security.RemoveAccessRule(denyRead);
+            file.SetAccessControl(security);
+        }
+
+        try
+        {
+            // Not written over: the old history is back once the file can be read again.
+            Assert.Equal(["AAPL"], new TickerHistory(10, path).Items);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Update_feed_uses_the_private_repo_and_requires_a_token()
     {
@@ -409,7 +524,8 @@ public class CoreLogicTests
         Assert.Equal("https://github.com/rkhakov/ticker-launcher", UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher/", null));
         Assert.False(UpdateFeed.IsAcceptableFeed("https://user:ghp_secret@github.com/rkhakov/ticker-launcher"));
         Assert.False(UpdateFeed.IsAcceptableFeed("http://github.com/rkhakov/ticker-launcher"));
-        Assert.Equal("C:\\feed", UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher", "C:\\feed"));
+        var labFeed = Path.Combine(Path.GetTempPath(), "feed");
+        Assert.Equal(labFeed, UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher", labFeed));
         Assert.Equal("Доступна версия 1.0.1 — перезапустить?", UpdateFeed.RestartPrompt("1.0.1"));
         Assert.False(UpdateFeed.ShouldNotify(popupOpen: true));
         Assert.Equal("token ***", UpdateFeed.Redact("token ghp_secret", "ghp_secret"));

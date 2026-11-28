@@ -176,4 +176,64 @@ public class ThemeTests
         }, TimeSpan.FromSeconds(30)));
         Assert.Null(error?.ToString());
     }
+
+    [Fact]
+    public void The_system_theme_check_reads_windows_not_the_cached_copy()
+    {
+        // ApplicationThemeManager.GetSystemTheme returns WPF-UI's cached copy, which only Apply refreshes.
+        // With re-apply skipped while the theme is unchanged, a stale copy would never be refreshed.
+        Wpf.Ui.Appearance.SystemThemeManager.UpdateSystemThemeCache();
+        var real = Wpf.Ui.Appearance.SystemThemeManager.GetCachedSystemTheme();
+        var cache = typeof(Wpf.Ui.Appearance.SystemThemeManager).GetField("_cachedTheme",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.True(cache != null, "WPF-UI renamed SystemThemeManager._cachedTheme: check that GetSystemTheme still returns a cache");
+        var stale = real == Wpf.Ui.Appearance.SystemTheme.Light ? Wpf.Ui.Appearance.SystemTheme.Dark : Wpf.Ui.Appearance.SystemTheme.Light;
+        cache!.SetValue(null, stale);
+        try
+        {
+            Assert.Equal(real != Wpf.Ui.Appearance.SystemTheme.Light, ThemeManager.SystemIsDark());
+        }
+        finally
+        {
+            Wpf.Ui.Appearance.SystemThemeManager.UpdateSystemThemeCache();
+        }
+    }
+
+    [Fact]
+    public void A_windows_setting_change_that_keeps_the_theme_leaves_the_resources_alone()
+    {
+        // Windows reports many changes this way (wallpaper, accent, sound scheme). Swapping the theme
+        // dictionaries for each one makes every open window re-read its brushes for nothing.
+        Exception? error = null;
+        Assert.True(WpfThread.Run(() =>
+        {
+            var original = ThemeManager.SystemIsDark;
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                ThemeManager.EnsureResources(app);
+                var systemDark = true;
+                ThemeManager.SystemIsDark = () => systemDark;
+                ThemeManager.Apply("system");
+                var accent = app.Resources["AppAccent"];
+
+                ThemeManager.ReapplyIfSystem();
+                Assert.Same(accent, app.Resources["AppAccent"]);
+
+                systemDark = false;
+                ThemeManager.ReapplyIfSystem();
+                Assert.NotSame(accent, app.Resources["AppAccent"]);
+                Assert.True(ThemeManager.AppliedLight);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            finally
+            {
+                ThemeManager.SystemIsDark = original;
+            }
+        }, TimeSpan.FromSeconds(30)));
+        Assert.Null(error?.ToString());
+    }
 }

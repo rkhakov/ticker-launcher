@@ -70,6 +70,9 @@ public sealed class TwConnectionOptions
 public sealed class TwConnection : IAsyncDisposable
 {
     private readonly object _gate = new();
+    // One launch at a time: launches into one group share its subscription's request id, so overlapping
+    // ones would take each other's confirmation, and their updates could reach TWS in either order.
+    private readonly SemaphoreSlim _launches = new(1, 1);
     private TwConnectionOptions _options;
     private LiveLink? _link;
     private CancellationTokenSource? _loopCts;
@@ -91,6 +94,9 @@ public sealed class TwConnection : IAsyncDisposable
     public event Action<LinkState>? StateChanged;
 
     public event Action<string>? ApiTrace;
+
+    /// <summary>A TWS callback threw on the pump thread. Raised there; the app logs it as an error.</summary>
+    public event Action<string>? ApiError;
 
     public event Action? DisplayGroupsChanged;
 
@@ -177,12 +183,31 @@ public sealed class TwConnection : IAsyncDisposable
         SetState(LinkState.Disconnected);
     }
 
+    /// <summary>
+    /// Shows the ticker in its display group. Launches run one after another, in the order they were made.
+    /// Cancelling one that has not reached TWS yet throws <see cref="OperationCanceledException"/> and sends
+    /// nothing; once its update is sent, it still waits for its own confirmation, so a later launch into the
+    /// same group never takes that confirmation for its own.
+    /// </summary>
     public async Task<LaunchResult> LaunchAsync(string raw, CancellationToken cancellationToken = default)
     {
-        var options = _options;
-        if (!TickerParser.TryParse(raw, options.DefaultGroup, out var parsed, out var parseError))
+        if (!TickerParser.TryParse(raw, _options.DefaultGroup, out var parsed, out var parseError))
             return LaunchResult.Fail(UserText.FromTicker(parseError));
 
+        await _launches.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await LaunchOneAsync(parsed, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _launches.Release();
+        }
+    }
+
+    private async Task<LaunchResult> LaunchOneAsync(ParsedTicker parsed, CancellationToken cancellationToken)
+    {
+        var options = _options;
         if (!await WaitUntilAsync(() => IsLive(), options.RequestTimeout, cancellationToken).ConfigureAwait(false))
             return LaunchResult.Fail(LastConnectError == LaunchError.None ? LaunchError.NotConnected : LastConnectError);
 
@@ -197,8 +222,11 @@ public sealed class TwConnection : IAsyncDisposable
         }
         catch (Exception ex) when (TryUnwrap(ex, out var failure))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return LaunchResult.Fail(failure.Error, failure.Detail);
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         var selection = StockContractSelector.Select(parsed.Symbol, rows);
         if (!selection.Ok || selection.Contract == null)
@@ -420,23 +448,7 @@ public sealed class TwConnection : IAsyncDisposable
             while (link.Socket.IsConnected())
             {
                 link.Signal.waitForSignal();
-                try
-                {
-                    reader.processMsgs();
-                }
-                catch (Exception ex)
-                {
-                    // EReader.processMsgs has no handler of its own. An exception from an
-                    // EWrapper callback on this background thread would end the process.
-                    try
-                    {
-                        ApiTrace?.Invoke("tws pump: " + ex);
-                    }
-                    catch
-                    {
-                        // Logging must not take the pump down either.
-                    }
-                }
+                Drain(reader.processMsgs, link.Signal, ex => ApiError?.Invoke("tws pump: " + ex));
             }
         })
         {
@@ -493,6 +505,32 @@ public sealed class TwConnection : IAsyncDisposable
             _link = link;
         LastConnectDetail = "connected, nextValidId received";
         return LaunchError.None;
+    }
+
+    /// <summary>
+    /// Decodes the queued messages. EReader.processMsgs has no handler of its own: an exception from an
+    /// EWrapper callback on this background thread would end the process, so it is caught here.
+    /// processMsgs stops at that message, and the ones queued after it would wait until TWS sends
+    /// another, so the pump is signalled again to decode them now.
+    /// </summary>
+    internal static void Drain(Action processMsgs, EReaderSignal signal, Action<Exception> fault)
+    {
+        try
+        {
+            processMsgs();
+        }
+        catch (Exception ex)
+        {
+            signal.issueSignal();
+            try
+            {
+                fault(ex);
+            }
+            catch
+            {
+                // Logging must not take the pump down either.
+            }
+        }
     }
 
     private void PublishGroups(IReadOnlyList<DisplayGroupRow> rows)
@@ -671,9 +709,14 @@ public sealed class TwConnection : IAsyncDisposable
                 await EnsureSubscribedAsync(preferredGroup, timeout, cancellationToken).ConfigureAwait(false);
         }
 
-        public async Task<bool> ShowInGroupAsync(int group, string contractInfo, int conId, TimeSpan timeout, TimeSpan confirmTimeout, CancellationToken cancellationToken)
+        /// <param name="beforeSend">Cancels the launch up to the moment the update is sent. After that it is not
+        /// cancellable: the update reaches TWS, and its echo must be taken by this launch, not the next one.</param>
+        public async Task<bool> ShowInGroupAsync(int group, string contractInfo, int conId, TimeSpan timeout, TimeSpan confirmTimeout, CancellationToken beforeSend)
         {
-            var sub = await EnsureSubscribedAsync(group, timeout, cancellationToken).ConfigureAwait(false);
+            // A subscription that is cancelled halfway would be left on TWS, so it always completes.
+            var sub = await EnsureSubscribedAsync(group, timeout, CancellationToken.None).ConfigureAwait(false);
+            beforeSend.ThrowIfCancellationRequested();
+            var cancellationToken = CancellationToken.None;
             var wait = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             _nextUpdate[sub.RequestId] = wait;
             var errors = ArmError(sub.RequestId);

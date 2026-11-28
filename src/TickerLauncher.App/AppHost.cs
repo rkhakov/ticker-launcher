@@ -13,9 +13,10 @@ namespace TickerLauncher.App;
 
 public sealed class AppHost
 {
-    internal const string NoUpdates = "Обновлений нет";
+    internal const string NotChecked = "Обновления ещё не проверялись";
 
     private readonly GlobalHotkey _hotkey;
+    private string _updateNote;
 
     public AppHost(AppSettings settings, JsonSettingsStore store, TickerHistory history, RollingFileLog log, TwConnection connection, GlobalHotkey hotkey)
     {
@@ -26,7 +27,8 @@ public sealed class AppHost
         Connection = connection;
         _hotkey = hotkey;
         // App replaces this once the update checker is set up; until then judge by the saved token.
-        UpdateState = string.IsNullOrEmpty(settings.UpdateTokenProtected) ? GitHubFeed.Describe(FeedAccess.NoToken) : NoUpdates;
+        _updateNote = string.IsNullOrEmpty(settings.UpdateTokenProtected) ? GitHubFeed.Describe(FeedAccess.NoToken) : NotChecked;
+        UpdateState = _updateNote;
     }
 
     public AppSettings Settings { get; private set; }
@@ -46,8 +48,8 @@ public sealed class AppHost
     public event Action<AppSettings>? SettingsChanged;
 
     /// <summary>
-    /// The update line of the «Обновления» section: «Обновлений нет», «Скачана версия X — перезапустить»,
-    /// the no-token hint or what the last check reported. App keeps it current, on the UI thread.
+    /// The update line of the «Обновления» section: «Скачана версия X — перезапустить», what the last check
+    /// reported, «Обновления ещё не проверялись» or the no-token hint. App keeps it current, on the UI thread.
     /// </summary>
     public string UpdateState { get; private set; }
 
@@ -62,19 +64,46 @@ public sealed class AppHost
     /// <summary>Writes the Windows autostart entry. Tests replace it so they never touch the real Run key.</summary>
     internal Action<bool> ApplyAutostart { get; init; } = Autostart.Apply;
 
+    /// <summary>Encrypts the update token. Tests replace it to make it fail.</summary>
+    internal Func<string, string> ProtectToken { get; init; } = TokenVault.Protect;
+
+    /// <summary>Sends a launch instead of TWS. Tests set it to finish a launch when they choose.</summary>
+    internal Func<string, CancellationToken, Task<LaunchResult>>? LaunchOverride { get; init; }
+
     public void RequestUpdateCheck() => UpdateCheckRequested?.Invoke();
 
     public void RequestRestartForUpdate() => RestartForUpdateRequested?.Invoke();
 
-    /// <summary>Nothing is downloaded; <paramref name="state"/> says why or what the last check found.</summary>
-    internal void ShowUpdateState(string state) => SetUpdateState(state, null);
+    // The line shows a downloaded update while there is one: it installs on the next start whatever
+    // comes after it. Otherwise it shows what the last check reported, or that none ran yet.
 
-    internal void ShowUpdateDownloaded(string version) => SetUpdateState($"Скачана версия {version} — перезапустить", version);
-
-    private void SetUpdateState(string state, string? downloaded)
+    internal void ShowUpdateDownloaded(string version)
     {
-        UpdateState = state;
-        DownloadedUpdate = downloaded;
+        DownloadedUpdate = version;
+        RefreshUpdateState();
+    }
+
+    /// <summary>The downloaded update is gone: the line goes back to what the last check reported.</summary>
+    internal void ClearUpdateDownloaded()
+    {
+        DownloadedUpdate = null;
+        RefreshUpdateState();
+    }
+
+    /// <summary>What a check reported.</summary>
+    internal void ShowUpdateNote(string note)
+    {
+        _updateNote = note;
+        RefreshUpdateState();
+    }
+
+    /// <summary>No check has run for the current feed and token yet.</summary>
+    internal void ShowUpdatesNotChecked(bool needsToken) =>
+        ShowUpdateNote(needsToken ? GitHubFeed.Describe(FeedAccess.NoToken) : NotChecked);
+
+    private void RefreshUpdateState()
+    {
+        UpdateState = DownloadedUpdate == null ? _updateNote : $"Скачана версия {DownloadedUpdate} — перезапустить";
         UpdateStateChanged?.Invoke();
     }
 
@@ -84,9 +113,10 @@ public sealed class AppHost
             Toast?.Invoke(message);
     }
 
-    public async Task<LaunchResult> LaunchAsync(string text)
+    /// <summary>Cancelling a launch that has not reached TWS yet throws <see cref="OperationCanceledException"/>.</summary>
+    public async Task<LaunchResult> LaunchAsync(string text, CancellationToken cancellationToken = default)
     {
-        var result = await Connection.LaunchAsync(text);
+        var result = await (LaunchOverride?.Invoke(text, cancellationToken) ?? Connection.LaunchAsync(text, cancellationToken));
         if (result.Ok)
         {
             History.Remember(result.Symbol, result.LongName, result.PrimaryExchange);
@@ -137,7 +167,16 @@ public sealed class AppHost
         if (tokenChange != null)
         {
             var fresh = UpdateFeed.NormalizeToken(tokenChange);
-            settings.UpdateTokenProtected = fresh == null ? "" : TokenVault.Protect(fresh);
+            try
+            {
+                settings.UpdateTokenProtected = fresh == null ? "" : ProtectToken(fresh);
+            }
+            catch (System.Security.Cryptography.CryptographicException ex)
+            {
+                // DPAPI fails when the Windows profile is not loaded or its keys are damaged.
+                Log.Error("token protect: " + ex.Message);
+                return new SettingsApplyResult(false, "Не удалось зашифровать токен: " + ex.Message);
+            }
         }
 
         settings.UpdateToken = null;

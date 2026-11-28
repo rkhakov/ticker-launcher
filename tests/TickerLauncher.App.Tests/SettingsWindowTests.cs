@@ -941,7 +941,8 @@ public class SettingsWindowTests
             Click(restart);
             Assert.Equal(1, restarts);
 
-            host.ShowUpdateState("Обновлений нет");
+            host.ClearUpdateDownloaded();
+            host.ShowUpdateNote("Обновлений нет");
             Assert.True(StaStartupTests.FindTextOrNull(section, "Обновлений нет")?.IsVisible, "the state did not change");
             Assert.False(restart.IsVisible, "the restart button stayed without a downloaded update");
         }
@@ -1005,7 +1006,7 @@ public class SettingsWindowTests
         }
     });
 
-    internal static AppHost NewHost(string dir, GlobalHotkey? hotkey = null, TwConnection? connection = null, Action<bool>? applyAutostart = null, TickerHistory? history = null) =>
+    internal static AppHost NewHost(string dir, GlobalHotkey? hotkey = null, TwConnection? connection = null, Action<bool>? applyAutostart = null, TickerHistory? history = null, Func<string, CancellationToken, Task<LaunchResult>>? launch = null, Func<string, string>? protectToken = null) =>
         new(new AppSettings(),
             new JsonSettingsStore(Path.Combine(dir, "settings.json")),
             history ?? new TickerHistory(10),
@@ -1014,7 +1015,9 @@ public class SettingsWindowTests
             hotkey ?? new GlobalHotkey())
         {
             // Never touch the real Run key of the person running the tests.
-            ApplyAutostart = applyAutostart ?? (_ => { })
+            ApplyAutostart = applyAutostart ?? (_ => { }),
+            LaunchOverride = launch,
+            ProtectToken = protectToken ?? TokenVault.Protect
         };
 
     /// <summary>Shows the section, then waits until the navigation frame displays it with its entrance animation finished.</summary>
