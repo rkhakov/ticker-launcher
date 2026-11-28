@@ -1,0 +1,131 @@
+<UserControl x:Class="TickerLauncher.App.Windows.Settings.UpdatesPage"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             UseLayoutRounding="True"
+             TextOptions.TextFormattingMode="Display">
+  <!-- The section sits in a Frame: window resources and these two text settings do not reach it. -->
+  <UserControl.Resources>
+    <!-- Rows as in «Основное»: icon, title with a muted line under it, controls. -->
+    <Style x:Key="Row" TargetType="ui:CardControl" BasedOn="{StaticResource DefaultUiCardControlStyle}">
+      <Setter Property="Margin" Value="0,0,0,4"/>
+      <Setter Property="Padding" Value="16,12"/>
+      <Setter Property="MinHeight" Value="60"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="IsTabStop" Value="False"/>
+    </Style>
+    <Style x:Key="RowIcon" TargetType="ui:SymbolIcon">
+      <Setter Property="FontSize" Value="20"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppTextSecondary}"/>
+    </Style>
+    <!-- A card taller than a row keeps its icon beside the first line, as an expander does. -->
+    <Style x:Key="TopIcon" TargetType="ui:SymbolIcon" BasedOn="{StaticResource RowIcon}">
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="Margin" Value="0,0,14,0"/>
+    </Style>
+    <Style x:Key="RowTitle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14"/>
+    </Style>
+    <Style x:Key="RowHint" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Margin" Value="0,2,0,0"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppTextSecondary}"/>
+    </Style>
+    <Style x:Key="RowError" TargetType="TextBlock" BasedOn="{StaticResource RowHint}">
+      <Setter Property="Margin" Value="0,4,0,0"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppDanger}"/>
+      <Setter Property="Visibility" Value="Collapsed"/>
+    </Style>
+    <Style x:Key="Field" TargetType="ui:TextBox" BasedOn="{StaticResource {x:Type ui:TextBox}}">
+      <Setter Property="ClearButtonEnabled" Value="False"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <!-- Buttons that wrap onto a second line at the narrowest window keep a gap between the lines. -->
+    <Style x:Key="ActionButton" TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+  </UserControl.Resources>
+
+  <!-- The navigation frame does not scroll the section, so the section scrolls itself. The bottom
+       margin lets the last row scroll clear of the «Сохранено» note and the warning bar. -->
+  <ui:DynamicScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="24,12,24,72">
+      <TextBlock Text="Обновления" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"/>
+
+      <!-- Version and update state. The restart button is there only while a download waits. -->
+      <ui:CardControl Style="{StaticResource Row}">
+        <ui:CardControl.Header>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <ui:SymbolIcon Symbol="ArrowSync24" Style="{StaticResource TopIcon}"/>
+            <StackPanel Grid.Column="1">
+              <TextBlock x:Name="VersionTitle" Style="{StaticResource RowTitle}"/>
+              <TextBlock x:Name="StateText" Style="{StaticResource RowHint}"/>
+              <WrapPanel Margin="0,12,0,-8">
+                <ui:Button x:Name="RestartButton"
+                           Style="{StaticResource ActionButton}"
+                           Content="Перезапустить"
+                           Visibility="Collapsed"
+                           Click="OnRestart"/>
+                <ui:Button Style="{StaticResource ActionButton}" Content="Проверить обновления" Click="OnCheckUpdates"/>
+              </WrapPanel>
+            </StackPanel>
+          </Grid>
+        </ui:CardControl.Header>
+      </ui:CardControl>
+
+      <!-- The token: saved only by its button, never shown, never logged. The access check opens under the buttons. -->
+      <ui:CardControl Style="{StaticResource Row}">
+        <ui:CardControl.Header>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <ui:SymbolIcon Symbol="Key24" Style="{StaticResource TopIcon}"/>
+            <StackPanel Grid.Column="1">
+              <TextBlock Text="Токен GitHub" Style="{StaticResource RowTitle}"/>
+              <TextBlock x:Name="TokenHint" Style="{StaticResource RowHint}"/>
+              <PasswordBox x:Name="TokenBox" Margin="0,10,0,0" AutomationProperties.Name="Токен GitHub"/>
+              <TextBlock x:Name="TokenError" Style="{StaticResource RowError}"/>
+              <WrapPanel Margin="0,12,0,-8">
+                <ui:Button Style="{StaticResource ActionButton}" Content="Сохранить токен" Click="OnSaveToken"/>
+                <ui:Button x:Name="ProbeButton" Style="{StaticResource ActionButton}" Content="Проверить доступ" Click="OnProbeFeed"/>
+                <ui:Button x:Name="DeleteTokenButton" Style="{StaticResource ActionButton}" Content="Удалить токен" Click="OnDeleteToken"/>
+              </WrapPanel>
+              <ui:InfoBar x:Name="ProbeResult" Margin="0,12,0,0" IsOpen="False" IsClosable="True"/>
+            </StackPanel>
+          </Grid>
+        </ui:CardControl.Header>
+      </ui:CardControl>
+
+      <!-- The field lines up with the header text, past the icon column, as in «Подключение». -->
+      <ui:CardExpander Margin="0,0,0,4" Padding="16,12" ContentPadding="50,12,16,16">
+        <ui:CardExpander.Icon>
+          <ui:SymbolIcon Symbol="Settings24" Style="{StaticResource RowIcon}"/>
+        </ui:CardExpander.Icon>
+        <ui:CardExpander.Header>
+          <StackPanel>
+            <TextBlock Text="Дополнительно" Style="{StaticResource RowTitle}"/>
+            <TextBlock Text="Канал обновлений" Style="{StaticResource RowHint}"/>
+          </StackPanel>
+        </ui:CardExpander.Header>
+        <StackPanel>
+          <TextBlock Text="Пусто — приватный репозиторий rkhakov/ticker-launcher. Сборки наружу не публикуются." Style="{StaticResource RowHint}" Margin="0"/>
+          <ui:TextBox x:Name="ChannelBox"
+                      Style="{StaticResource Field}"
+                      Margin="0,10,0,0"
+                      AutomationProperties.Name="Канал обновлений"
+                      PreviewKeyDown="OnChannelKey"
+                      LostKeyboardFocus="OnChannelLeft"/>
+          <TextBlock x:Name="ChannelError" Style="{StaticResource RowError}"/>
+        </StackPanel>
+      </ui:CardExpander>
+    </StackPanel>
+  </ui:DynamicScrollViewer>
+</UserControl>

@@ -131,7 +131,7 @@ public partial class App : System.Windows.Application
         var firstRun = !File.Exists(settingsPath);
         var store = new JsonSettingsStore(settingsPath);
         var settings = store.Load();
-        if (TokenVault.AbsorbLegacy(settings))
+        if (TokenVault.AbsorbLegacy(settings, failed: ex => _log.Error("token protect: " + ex.Message)))
             store.Save(settings);
         _log.Info($"settings loaded group={settings.DisplayGroup} port={settings.Port} clientId={settings.ClientId} firstRun={firstRun}");
 
@@ -146,11 +146,17 @@ public partial class App : System.Windows.Application
 
         _hotkey = new GlobalHotkey();
         TryAttachHotkeyWindow();
-        _host = new AppHost(settings, store, history, _log, connection, _hotkey);
+        _host = new AppHost(settings, store, history, _log, connection, _hotkey)
+        {
+            // A smoke run is a build checking itself: it never points the Run key at its own exe.
+            ApplyAutostart = _smoke ? _ => { } : Autostart.Apply
+        };
         _host.Toast += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message));
         _host.UpdateCheckRequested += CheckUpdates;
-        _host.SettingsChanged += saved => _updates?.Configure(saved, TokenVault.Unprotect(saved.UpdateTokenProtected));
+        _host.RestartForUpdateRequested += RestartForUpdate;
+        _host.SettingsChanged += ConfigureUpdates;
         connection.ApiTrace += line => _log.Info(line);
+        connection.ApiError += line => _log.Error(line);
         if (_activatePending)
             Dispatcher.BeginInvoke(OpenSettings);
         try
@@ -162,13 +168,16 @@ public partial class App : System.Windows.Application
             _log.Error("theme: " + ex);
         }
 
-        try
+        if (!_smoke)
         {
-            Autostart.Apply(settings.Autostart);
-        }
-        catch (Exception ex)
-        {
-            _log.Error("autostart: " + ex);
+            try
+            {
+                Autostart.Apply(settings.Autostart);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("autostart: " + ex);
+            }
         }
 
         try
@@ -181,7 +190,7 @@ public partial class App : System.Windows.Application
                 if (_restartWhenPopupCloses)
                 {
                     _restartWhenPopupCloses = false;
-                    _updates?.ApplyAndRestart();
+                    RestartForUpdate();
                     return;
                 }
 
@@ -256,8 +265,10 @@ public partial class App : System.Windows.Application
         {
             _updates = new AppUpdate(_log);
             _updates.Configure(settings, TokenVault.Unprotect(settings.UpdateTokenProtected));
+            _host.ShowUpdatesNotChecked(_updates.NeedsToken);
             _updates.Ready += version => Dispatcher.BeginInvoke(() => OnUpdateReady(version));
-            _updates.Note += message => Dispatcher.BeginInvoke(() => _tray?.Balloon(message, info: true));
+            _updates.PendingCleared += () => Dispatcher.BeginInvoke(OnUpdateCleared);
+            _updates.Note += note => Dispatcher.BeginInvoke(() => OnUpdateNote(note));
             _updates.Start();
         }
 
@@ -436,11 +447,47 @@ public partial class App : System.Windows.Application
     private void OnUpdateReady(string version)
     {
         _pendingUpdate = version;
+        _host?.ShowUpdateDownloaded(version);
         _tray?.OfferRestart(version, RestartForUpdate);
         if (UpdateFeed.ShouldNotify(PopupOpen))
             _tray?.Balloon(UpdateFeed.RestartPrompt(version), info: true);
         else
             _updateNoticeDeferred = true;
+    }
+
+    /// <summary>The downloaded package is gone: a later download removed it, or it could not be applied.</summary>
+    private void OnUpdateCleared()
+    {
+        _pendingUpdate = null;
+        _updateNoticeDeferred = false;
+        _restartWhenPopupCloses = false;
+        _tray?.ClearRestart();
+        _host?.ClearUpdateDownloaded();
+    }
+
+    private void OnUpdateNote(UpdateNote note)
+    {
+        // The feed or token changed after the check: its result is about the previous ones.
+        if (_updates == null || note.Source != _updates.Source)
+            return;
+        // A restart still installs the downloaded package, whatever the feed has now.
+        if (note.UserInitiated)
+            _tray?.Balloon(_pendingUpdate != null ? UpdateFeed.RestartPrompt(_pendingUpdate) : note.Text, info: true);
+        _host?.ShowUpdateNote(note.Text);
+    }
+
+    private void ConfigureUpdates(AppSettings saved)
+    {
+        if (_updates == null)
+            return;
+        // What the last check reported was about the previous feed or token. A downloaded
+        // update stays on offer: it installs on the next start whatever they are now.
+        if (!_updates.Configure(saved, TokenVault.Unprotect(saved.UpdateTokenProtected)))
+            return;
+        _host?.ShowUpdatesNotChecked(_updates.NeedsToken);
+        // Check the new feed or token now, not in up to four hours.
+        if (!_updates.NeedsToken)
+            _ = _updates.CheckInBackgroundAsync();
     }
 
     private void OnBalloonClicked()
@@ -457,7 +504,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _updates?.ApplyAndRestart();
+        if (_updates != null && !_updates.ApplyAndRestart())
+        {
+            OnUpdateCleared();
+            _host?.ShowUpdateNote("Скачанное обновление больше не доступно.");
+            _tray?.Balloon("Скачанное обновление больше не доступно. Проверьте обновления ещё раз.", info: true);
+        }
     }
 
     private void CheckUpdates()
@@ -497,10 +549,7 @@ public partial class App : System.Windows.Application
                 return;
             }
 
-            _settings.LoadFrom(_host.Settings);
-            if (!_settings.IsVisible)
-                _settings.Show();
-            _settings.Activate();
+            _settings.Reactivate();
             _log?.Info("settings activated");
         }
         catch (Exception ex)

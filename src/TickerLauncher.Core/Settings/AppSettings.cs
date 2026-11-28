@@ -18,7 +18,7 @@ public sealed class AppSettings
 
     public int HistorySize { get; set; } = 30;
 
-    public string Theme { get; set; } = "dark";
+    public string Theme { get; set; } = "system";
 
     /// <summary>Empty means the private repository https://github.com/rkhakov/ticker-launcher.</summary>
     public string UpdateUrl { get; set; } = "";

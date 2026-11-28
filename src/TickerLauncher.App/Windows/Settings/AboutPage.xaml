@@ -1,0 +1,87 @@
+<UserControl x:Class="TickerLauncher.App.Windows.Settings.AboutPage"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             UseLayoutRounding="True"
+             TextOptions.TextFormattingMode="Display">
+  <!-- The section sits in a Frame: window resources and these two text settings do not reach it. -->
+  <UserControl.Resources>
+    <!-- Rows as in «Основное»: icon, title with a muted line under it, control on the right. -->
+    <Style x:Key="Row" TargetType="ui:CardControl" BasedOn="{StaticResource DefaultUiCardControlStyle}">
+      <Setter Property="Margin" Value="0,0,0,4"/>
+      <Setter Property="Padding" Value="16,12"/>
+      <Setter Property="MinHeight" Value="60"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="IsTabStop" Value="False"/>
+    </Style>
+    <Style x:Key="RowIcon" TargetType="ui:SymbolIcon">
+      <Setter Property="FontSize" Value="20"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppTextSecondary}"/>
+    </Style>
+    <Style x:Key="RowTitle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14"/>
+    </Style>
+    <Style x:Key="RowHint" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Margin" Value="0,2,0,0"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppTextSecondary}"/>
+    </Style>
+    <Style x:Key="RowError" TargetType="TextBlock" BasedOn="{StaticResource RowHint}">
+      <Setter Property="Margin" Value="0,4,0,0"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppDanger}"/>
+      <Setter Property="Visibility" Value="Collapsed"/>
+    </Style>
+  </UserControl.Resources>
+
+  <!-- The navigation frame does not scroll the section, so the section scrolls itself. The bottom
+       margin lets the last row scroll clear of the «Сохранено» note and the warning bar. -->
+  <ui:DynamicScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="24,12,24,72">
+      <TextBlock Text="О программе" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"/>
+
+      <ui:CardControl Style="{StaticResource Row}">
+        <ui:CardControl.Icon>
+          <ui:SymbolIcon Symbol="Info24" Style="{StaticResource RowIcon}"/>
+        </ui:CardControl.Icon>
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="Ticker Launcher" Style="{StaticResource RowTitle}"/>
+            <TextBlock x:Name="VersionLine" Style="{StaticResource RowHint}"/>
+            <TextBlock Text="Только TWS. Заявки не отправляются." Style="{StaticResource RowHint}"/>
+          </StackPanel>
+        </ui:CardControl.Header>
+      </ui:CardControl>
+
+      <ui:CardControl Style="{StaticResource Row}">
+        <ui:CardControl.Icon>
+          <ui:SymbolIcon Symbol="DocumentText24" Style="{StaticResource RowIcon}"/>
+        </ui:CardControl.Icon>
+        <ui:CardControl.Header>
+          <StackPanel Margin="0,0,12,0">
+            <TextBlock Text="Журнал" Style="{StaticResource RowTitle}"/>
+            <TextBlock x:Name="LogFolder" Style="{StaticResource RowHint}"/>
+            <TextBlock x:Name="LogError" Style="{StaticResource RowError}"/>
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:Button Content="Открыть папку журнала" Click="OnOpenLogFolder"/>
+      </ui:CardControl>
+
+      <ui:CardControl Style="{StaticResource Row}">
+        <ui:CardControl.Icon>
+          <ui:SymbolIcon Symbol="BookInformation24" Style="{StaticResource RowIcon}"/>
+        </ui:CardControl.Icon>
+        <ui:CardControl.Header>
+          <StackPanel Margin="0,0,12,0">
+            <TextBlock Text="Справка" Style="{StaticResource RowTitle}"/>
+            <TextBlock Text="Установка, настройка TWS API и что делать, если не работает" Style="{StaticResource RowHint}"/>
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:HyperlinkButton Content="README"
+                            NavigateUri="https://github.com/rkhakov/ticker-launcher#readme"
+                            ToolTip="https://github.com/rkhakov/ticker-launcher#readme"/>
+      </ui:CardControl>
+    </StackPanel>
+  </ui:DynamicScrollViewer>
+</UserControl>

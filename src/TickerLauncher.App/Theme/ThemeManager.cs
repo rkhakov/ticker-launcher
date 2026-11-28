@@ -1,18 +1,72 @@
 using System.Windows.Media;
+using Microsoft.Win32;
 using TickerLauncher.Core.Theme;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
+using Wpf.Ui.Markup;
 
 namespace TickerLauncher.App.Theme;
 
 public static class ThemeManager
 {
+    private static string? _currentTheme;
+    private static bool _subscribed;
+
+    /// <summary>Test seam: whether Windows currently uses the dark theme.</summary>
+    internal static Func<bool> SystemIsDark { get; set; } = () =>
+    {
+        // ApplicationThemeManager.GetSystemTheme returns WPF-UI's cached copy, which only its Apply refreshes.
+        SystemThemeManager.UpdateSystemThemeCache();
+        return SystemThemeManager.GetCachedSystemTheme() != SystemTheme.Light;
+    };
+
+    /// <summary>The theme resolved by the last Apply (true = light).</summary>
+    internal static bool? AppliedLight { get; private set; }
+
+    /// <summary>"light" is light, "dark" (and anything unknown or null) is dark, "system" follows Windows.</summary>
+    public static bool Resolve(string? theme, bool systemIsDark)
+    {
+        if (string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.Equals(theme, "system", StringComparison.OrdinalIgnoreCase))
+            return !systemIsDark;
+        return false;
+    }
+
+    public static void EnsureResources(System.Windows.Application app)
+    {
+        var merged = app.Resources.MergedDictionaries;
+        // ApplicationThemeManager.Apply replaces the ThemesDictionary with a plain dictionary of the
+        // same Source. Adding a second one would pin that theme: the last merged dictionary wins.
+        if (!merged.Any(item => item is ThemesDictionary
+                || item.Source?.OriginalString.Contains("Wpf.Ui;component/Resources/Theme/", StringComparison.OrdinalIgnoreCase) == true))
+            merged.Add(new ThemesDictionary { Theme = ApplicationTheme.Dark });
+        if (!merged.OfType<ControlsDictionary>().Any())
+            merged.Add(new ControlsDictionary());
+    }
+
     public static void Apply(string? theme)
     {
-        var light = string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase);
-        if (light)
-            ApplyLight();
-        else
-            ApplyDark();
+        Subscribe();
+        _currentTheme = theme;
+        var light = Resolve(theme, SystemIsDark());
+        AppliedLight = light;
+        var appTheme = light ? ApplicationTheme.Light : ApplicationTheme.Dark;
 
+        // Accent first: swapping the theme dictionary makes open windows re-read theme brushes such as
+        // the checked radio button fill, and those keep the accent colours present at that moment.
+        PinAccent(light);
+        ApplicationThemeManager.Apply(appTheme, WindowBackdropType.Mica, false);
+
+        var surfaces = UiPalette.Surfaces(light);
+        Set("TextFillColorSecondaryBrush", surfaces["TextSecondary"]);
+        Set("TextFillColorTertiaryBrush", surfaces["TextTertiary"]);
+        Set("AppAccent", UiPalette.Accent(light));
+        Set("AppTextSecondary", surfaces["TextSecondary"]);
+        Set("AppTextTertiary", surfaces["TextTertiary"]);
+        Set("AppDanger", surfaces["Danger"]);
+        Set("AppSuccess", surfaces["Success"]);
+        Set("AppWarning", surfaces["Warning"]);
         for (var group = 1; group <= 7; group++)
         {
             Set("Group" + group, UiPalette.GroupFill(group));
@@ -20,67 +74,61 @@ public static class ThemeManager
         }
     }
 
-    private static void ApplyDark()
+    // Given one accent colour, WPF-UI derives lighter shades for dark (fills #D3F1FF, white links) and
+    // darker ones for light. Every variant is the fixed accent instead; the theme brushes of the
+    // controls (checked radio, On toggle, links, focused field) are built from these keys. Hover,
+    // pressed and the text on accent fills come from the UiPalette pairs the contrast tests check.
+    private static void PinAccent(bool light)
     {
-        Set("Card", "#16161C");
-        Set("Section", "#1E1E26");
-        Set("CardBorder", "#3A3A46");
-        Set("Text", "#F4F4F6");
-        Set("Muted", "#C2C2CC");
-        Set("Accent", "#9EBBFF");
-        Set("Input", "#121218");
-        Set("InputBorder", "#4A4A58");
-        Set("Row", "#26262E");
-        Set("RowHover", "#34343E");
-        Set("RowSelected", "#2E3648");
-        Set("Danger", "#FFB4AA");
-        Set("Ok", "#8EE0B2");
-        Set("FocusRing", "#9EBBFF");
-        Set("ScrollTrack", "#16161C");
-        Set("ScrollThumb", "#5A5A68");
-        Set("ScrollThumbHover", "#8E8E9C");
-        Paint("Primary", "#2F5FE0", "#FFFFFF", "#244BB8", "#FFFFFF", "#1C3C96", "#FFFFFF", "#2A2A34", "#D0D0D8");
-        Paint("Secondary", "#2A2A34", "#F4F4F6", "#3A3A48", "#FFFFFF", "#23232C", "#F4F4F6", "#222228", "#C8C8D2");
+        var accent = ToColor(UiPalette.Accent(light));
+        ApplicationAccentColorManager.Apply(accent, accent, accent, accent);
+        var states = UiPalette.ButtonStates(light).ToDictionary(pair => pair.State);
+        SetColor("AccentFillColorSecondary", states["primary-hover"].Background);
+        Set("AccentFillColorSecondaryBrush", states["primary-hover"].Background);
+        SetColor("AccentFillColorTertiary", states["primary-pressed"].Background);
+        Set("AccentFillColorTertiaryBrush", states["primary-pressed"].Background);
+        // Text on accent fills. Pressed accent text uses the secondary one, which WPF-UI makes half transparent.
+        SetColor("TextOnAccentFillColorPrimary", UiPalette.OnAccent(light));
+        SetColor("TextOnAccentFillColorSecondary", UiPalette.OnAccent(light));
     }
 
-    private static void ApplyLight()
+    /// <summary>
+    /// Re-applies the theme if the selected theme is "system" and Windows switched between light and
+    /// dark. Windows reports many other changes the same way (wallpaper, accent). Runs on the UI thread.
+    /// </summary>
+    internal static void ReapplyIfSystem()
     {
-        Set("Card", "#F7F6F3");
-        Set("Section", "#FFFFFF");
-        Set("CardBorder", "#D9D4CB");
-        Set("Text", "#1A1A1E");
-        Set("Muted", "#3E3E48");
-        Set("Accent", "#1E4FCC");
-        Set("Input", "#FFFFFF");
-        Set("InputBorder", "#B7B3AA");
-        Set("Row", "#F1EFEA");
-        Set("RowHover", "#E7E4DC");
-        Set("RowSelected", "#E4EAF6");
-        Set("Danger", "#9F1C14");
-        Set("Ok", "#0E7A43");
-        Set("FocusRing", "#1E4FCC");
-        Set("ScrollTrack", "#F7F6F3");
-        Set("ScrollThumb", "#B7B3AA");
-        Set("ScrollThumbHover", "#8E8A82");
-        Paint("Primary", "#1E4FCC", "#FFFFFF", "#173E9E", "#FFFFFF", "#12307A", "#FFFFFF", "#E6E6EC", "#3A3A44");
-        Paint("Secondary", "#FFFFFF", "#1A1A1E", "#E4EAF6", "#1A1A1E", "#D4DEF2", "#1A1A1E", "#E6E6EC", "#3A3A44");
+        if (!string.Equals(_currentTheme, "system", StringComparison.OrdinalIgnoreCase))
+            return;
+        if (Resolve(_currentTheme, SystemIsDark()) == AppliedLight)
+            return;
+        Apply(_currentTheme);
     }
 
-    private static void Paint(string name, string bg, string fg, string hoverBg, string hoverFg, string pressedBg, string pressedFg, string disabledBg, string disabledFg)
+    // One app-level subscription, made by the first Apply. SystemThemeWatcher is not used: it is
+    // per-window and overrides an explicit dark or light choice and the fixed accent.
+    private static void Subscribe()
     {
-        Set(name + "Bg", bg);
-        Set(name + "Fg", fg);
-        Set(name + "HoverBg", hoverBg);
-        Set(name + "HoverFg", hoverFg);
-        Set(name + "PressedBg", pressedBg);
-        Set(name + "PressedFg", pressedFg);
-        Set(name + "DisabledBg", disabledBg);
-        Set(name + "DisabledFg", disabledFg);
+        if (_subscribed)
+            return;
+        _subscribed = true;
+        SystemEvents.UserPreferenceChanged += (_, args) =>
+        {
+            if (args.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.VisualStyle))
+                return;
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(ReapplyIfSystem);
+        };
     }
+
+    private static System.Windows.Media.Color ToColor(string hex) => (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
 
     private static void Set(string key, string hex)
     {
-        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
-        System.Windows.Application.Current.Resources[key] = new SolidColorBrush(color);
+        System.Windows.Application.Current.Resources[key] = new SolidColorBrush(ToColor(hex));
+    }
+
+    private static void SetColor(string key, string hex)
+    {
+        System.Windows.Application.Current.Resources[key] = ToColor(hex);
     }
 }

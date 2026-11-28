@@ -53,9 +53,10 @@ internal static class TokenVault
 
     /// <summary>
     /// Moves a leftover plaintext token into the DPAPI field. Returns true when
-    /// the settings should be saved again so the plaintext leaves the file.
+    /// the settings should be saved again so the plaintext leaves the file. If DPAPI
+    /// fails, the plaintext still leaves and the user enters the token again.
     /// </summary>
-    public static bool AbsorbLegacy(AppSettings settings)
+    public static bool AbsorbLegacy(AppSettings settings, Func<string, string>? protect = null, Action<Exception>? failed = null)
     {
         var legacy = UpdateFeed.NormalizeToken(settings.UpdateToken);
         var hadPlaintext = !string.IsNullOrWhiteSpace(settings.UpdateToken);
@@ -63,7 +64,18 @@ internal static class TokenVault
         if (!hadPlaintext)
             return false;
         if (legacy != null && string.IsNullOrEmpty(settings.UpdateTokenProtected))
-            settings.UpdateTokenProtected = Protect(legacy);
+        {
+            try
+            {
+                settings.UpdateTokenProtected = (protect ?? Protect)(legacy);
+            }
+            catch (CryptographicException ex)
+            {
+                // The Windows profile is not loaded or its keys are damaged.
+                failed?.Invoke(ex);
+            }
+        }
+
         return true;
     }
 }

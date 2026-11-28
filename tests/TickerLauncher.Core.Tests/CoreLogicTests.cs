@@ -9,6 +9,7 @@ using TickerLauncher.Core.Hotkey;
 using TickerLauncher.Core.Logging;
 using TickerLauncher.Core.Reconnect;
 using TickerLauncher.Core.Settings;
+using TickerLauncher.Core.Text;
 using TickerLauncher.Core.Ticker;
 using Xunit;
 
@@ -16,6 +17,30 @@ namespace TickerLauncher.Core.Tests;
 
 public class CoreLogicTests
 {
+    [Fact]
+    public void History_keeps_company_name_and_reads_legacy_file()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "tl-hist-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "history.json");
+        File.WriteAllText(path, "[\"MSFT\",\"brk.b\"]");
+        var history = new TickerHistory(10, path);
+        Assert.Equal(["MSFT", "BRK B"], history.Items);
+        Assert.Equal(new HistoryEntry("MSFT", "", ""), history.Find("msft"));
+
+        history.Remember("AAPL", "Apple Inc.", "NASDAQ");
+        history.Remember("aapl");
+        Assert.Equal(new HistoryEntry("AAPL", "Apple Inc.", "NASDAQ"), new TickerHistory(10, path).Find("AAPL"));
+    }
+
+    [Fact]
+    public void Corrupt_history_starts_empty()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "tl-bad-" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(path, "{ not json");
+        Assert.Empty(new TickerHistory(10, path).Items);
+    }
+
     [Theory]
     [InlineData("aapl", "AAPL", 1, false)]
     [InlineData("  Msft ", "MSFT", 1, false)]
@@ -162,7 +187,7 @@ public class CoreLogicTests
         Assert.Equal(77, normalized.ClientId);
         Assert.Equal(30, normalized.HistorySize);
         Assert.Equal("Ctrl+Space", normalized.Hotkey);
-        Assert.Equal("dark", normalized.Theme);
+        Assert.Equal("system", normalized.Theme);
         Assert.Equal("127.0.0.1", normalized.Host);
     }
 
@@ -272,15 +297,221 @@ public class CoreLogicTests
     }
 
     [Fact]
-    public void Button_states_meet_wcag_aa_contrast()
+    public void Fluent_palette_meets_wcag_aa_except_disabled()
     {
         foreach (var light in new[] { false, true })
         {
-            foreach (var pair in UiPalette.ButtonStates(light).Concat(UiPalette.SurfaceText(light)).Concat(UiPalette.GroupChips()))
+            var s = UiPalette.Surfaces(light);
+            var pairs = UiPalette.ButtonStates(light).Concat(UiPalette.SurfaceText(light)).Concat(UiPalette.GroupChips())
+                .Append(new UiPalette.Pair("accent", UiPalette.Accent(light), UiPalette.OnAccent(light)));
+            foreach (var bg in new[] { s["Background"], s["Card"], s["CardHover"] })
+                foreach (var fg in new[] { "Text", "TextSecondary", "TextTertiary", "Danger" })
+                    pairs = pairs.Append(new UiPalette.Pair(fg + " on " + bg, bg, s[fg]));
+            foreach (var pair in pairs)
             {
                 var ratio = UiPalette.Contrast(pair.Background, pair.Foreground);
                 Assert.True(ratio >= UiPalette.MinimumContrast, $"{(light ? "light" : "dark")} {pair.State} {pair.Foreground} on {pair.Background} is {ratio:0.00}");
             }
+            Assert.DoesNotContain(UiPalette.ButtonStates(light), p => p.State.EndsWith("-disabled"));
+            Assert.NotEmpty(UiPalette.DisabledStates(light));
+        }
+        Assert.Equal("#60CDFF", UiPalette.Accent(false));
+        Assert.Equal("#005FB8", UiPalette.Accent(true));
+    }
+
+    [Theory]
+    [InlineData("system", "system")] [InlineData("SYSTEM", "system")] [InlineData("light", "light")] [InlineData("dark", "dark")] [InlineData("", "system")]
+    public void Theme_accepts_system(string raw, string expected) =>
+        Assert.Equal(expected, SettingsValidator.Normalize(new AppSettings { Theme = raw }).Theme);
+
+    [Fact]
+    public void New_settings_follow_windows_theme() => Assert.Equal("system", new AppSettings().Theme);
+
+    [Theory]
+    [InlineData("http://updates.example/feed")]
+    [InlineData("ftp://updates.example/feed")]
+    [InlineData("https://user:secret@updates.example/feed")]
+    [InlineData("relative\\feed")]
+    [InlineData(@"\\fileserver\share\feed")]
+    [InlineData("//fileserver/share/feed")]
+    [InlineData("file://fileserver/share/feed")]
+    [InlineData(@"\\?\UNC\fileserver\share\feed")]
+    [InlineData(@"\??\UNC\fileserver\share\feed")]
+    [InlineData(@"\??\C:\feed")]
+    public void Update_override_rejects_insecure_or_ambiguous_sources(string value)
+    {
+        Assert.False(UpdateFeed.IsAcceptableOverride(value));
+        Assert.Equal(UpdateFeed.DefaultRepoUrl, UpdateFeed.Resolve(null, value));
+    }
+
+    [Fact]
+    public void Update_override_accepts_local_folders_and_https()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "tl-feed");
+        Assert.Equal(folder, UpdateFeed.Resolve(null, folder));
+        Assert.Equal("https://updates.example/feed", UpdateFeed.Resolve(null, " https://updates.example/feed "));
+        Assert.True(UpdateFeed.IsAcceptableOverride(new Uri(folder).AbsoluteUri));
+    }
+
+    [Fact]
+    public void Update_override_given_as_a_file_url_resolves_to_the_folder()
+    {
+        // Velopack reads a folder path, not a file:// URL.
+        var folder = Path.Combine(Path.GetTempPath(), "tl-feed");
+        Assert.Equal(folder, UpdateFeed.Resolve(null, new Uri(folder).AbsoluteUri));
+    }
+
+    [WindowsFact]
+    public void History_survives_a_locked_file()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "tl-history-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "history.json");
+        try
+        {
+            var history = new TickerHistory(10, path);
+            history.Remember("AAPL");
+            Assert.Null(history.LastSaveError);
+
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                history.Remember("MSFT");
+                Assert.NotNull(history.LastSaveError);
+            }
+
+            Assert.Equal(["MSFT", "AAPL"], history.Items);
+            history.Remember("IBM");
+            Assert.Null(history.LastSaveError);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Log_survives_a_locked_file()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "tl-log-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "app.log");
+        try
+        {
+            using var log = new RollingFileLog(path, maxBytes: 256, maxFiles: 2);
+            log.Info("first");
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                for (var index = 0; index < 20; index++)
+                    log.Info("while locked " + index);
+            }
+
+            Assert.True(log.WriteFailures > 0);
+            log.Info("after unlock");
+            Assert.Contains("after unlock", File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [WindowsFact]
+    public void Log_keeps_its_old_files_while_the_full_one_cannot_be_rolled()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "tl-log-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "app.log");
+        File.WriteAllText(path + ".1", "old one");
+        File.WriteAllText(path + ".2", "old two");
+        File.WriteAllText(path, new string('x', 300));
+        try
+        {
+            using var log = new RollingFileLog(path, maxBytes: 256, maxFiles: 3);
+            // Another process keeps the full file open: appending still works, renaming it does not.
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                for (var index = 0; index < 10; index++)
+                    log.Info("while held " + index);
+            }
+
+            var rolled = Directory.GetFiles(directory, "app.log.*").Select(File.ReadAllText).ToList();
+            Assert.Contains("old one", rolled);
+            Assert.Contains("old two", rolled);
+            Assert.Contains("while held 9", File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [WindowsFact]
+    public void Log_keeps_the_full_file_when_a_roll_stops_halfway()
+    {
+        // The full file is already moved aside when an older one cannot be shifted (a viewer holds it).
+        // The next roll must finish that one, not overwrite it.
+        var directory = Path.Combine(Path.GetTempPath(), "tl-log-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "app.log");
+        File.WriteAllText(path + ".1", "old one");
+        try
+        {
+            using var log = new RollingFileLog(path, maxBytes: 256, maxFiles: 3, rollRetry: TimeSpan.Zero);
+            using (new FileStream(path + ".1", FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                for (var index = 0; index < 20; index++)
+                    log.Info("line " + index);
+            }
+
+            log.Info("line 20");
+
+            var text = string.Concat(Directory.GetFiles(directory).Select(File.ReadAllText));
+            for (var index = 0; index <= 20; index++)
+                Assert.Contains("line " + index + Environment.NewLine, text);
+            Assert.Contains("old one", text);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [WindowsFact]
+    public void History_that_cannot_be_read_starts_empty()
+    {
+        if (!OperatingSystem.IsWindows())
+            return; // [WindowsFact] skips it already; this tells the platform analyzer (CA1416)
+        var directory = Path.Combine(Path.GetTempPath(), "tl-history-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "history.json");
+        File.WriteAllText(path, "[\"AAPL\"]");
+        var file = new FileInfo(path);
+        var security = file.GetAccessControl();
+        var denyRead = new System.Security.AccessControl.FileSystemAccessRule(
+            System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+            System.Security.AccessControl.FileSystemRights.ReadData,
+            System.Security.AccessControl.AccessControlType.Deny);
+        security.AddAccessRule(denyRead);
+        file.SetAccessControl(security);
+        try
+        {
+            var history = new TickerHistory(10, path);
+            Assert.Empty(history.Items);
+            history.Remember("MSFT");
+        }
+        finally
+        {
+            security.RemoveAccessRule(denyRead);
+            file.SetAccessControl(security);
+        }
+
+        try
+        {
+            // Not written over: the old history is back once the file can be read again.
+            Assert.Equal(["AAPL"], new TickerHistory(10, path).Items);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 
@@ -293,7 +524,8 @@ public class CoreLogicTests
         Assert.Equal("https://github.com/rkhakov/ticker-launcher", UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher/", null));
         Assert.False(UpdateFeed.IsAcceptableFeed("https://user:ghp_secret@github.com/rkhakov/ticker-launcher"));
         Assert.False(UpdateFeed.IsAcceptableFeed("http://github.com/rkhakov/ticker-launcher"));
-        Assert.Equal("C:\\feed", UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher", "C:\\feed"));
+        var labFeed = Path.Combine(Path.GetTempPath(), "feed");
+        Assert.Equal(labFeed, UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher", labFeed));
         Assert.Equal("Доступна версия 1.0.1 — перезапустить?", UpdateFeed.RestartPrompt("1.0.1"));
         Assert.False(UpdateFeed.ShouldNotify(popupOpen: true));
         Assert.Equal("token ***", UpdateFeed.Redact("token ghp_secret", "ghp_secret"));
@@ -347,5 +579,90 @@ public class CoreLogicTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("request without a token must not be sent");
+    }
+
+    [Theory]
+    [InlineData(7497, "paper")]
+    [InlineData(7496, "live")]
+    [InlineData(4002, "порт 4002")]
+    public void ConnectionText_names_account_by_port(int port, string expected) =>
+        Assert.Equal(expected, ConnectionText.Account(port));
+
+    [Theory]
+    [InlineData(true, false, 7497, "TWS подключена · paper")]
+    [InlineData(false, true, 7497, "Подключение к TWS…")]
+    [InlineData(false, false, 7497, "Нет соединения с TWS")]
+    [InlineData(true, false, 4002, "TWS подключена · порт 4002")]
+    public void ConnectionText_footer(bool connected, bool connecting, int port, string expected) =>
+        Assert.Equal(expected, ConnectionText.Footer(connected, connecting, port));
+
+    [Theory]
+    [InlineData(true, false, 7497, "Подключено · paper 7497")]
+    [InlineData(false, true, 7497, "Подключение…")]
+    [InlineData(false, false, 7497, "Нет соединения")]
+    [InlineData(true, false, 4002, "Подключено · порт 4002")]
+    public void ConnectionText_title_pill(bool connected, bool connecting, int port, string expected) =>
+        Assert.Equal(expected, ConnectionText.TitlePill(connected, connecting, port));
+
+    private const string PortNotNumber = "Порт должен быть числом. Для paper обычно 7497, для live — 7496.";
+    private const string PortRange = "Порт должен быть от 1 до 65535.";
+
+    [Theory]
+    [InlineData("7497", true, 7497, "")]
+    [InlineData(" 7496 ", true, 7496, "")]
+    [InlineData("abc", false, 0, PortNotNumber)]
+    [InlineData("0", false, 0, PortRange)]
+    [InlineData("70000", false, 0, PortRange)]
+    public void SettingsFields_port(string text, bool ok, int value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryPort(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
+    }
+
+    [Theory]
+    [InlineData("77", true, 77, "")]
+    [InlineData("abc", false, 0, "clientId должен быть числом, по умолчанию 77.")]
+    [InlineData("-1", false, 0, "clientId должен быть от 0 до 999999.")]
+    [InlineData("1000000", false, 0, "clientId должен быть от 0 до 999999.")]
+    public void SettingsFields_client_id(string text, bool ok, int value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryClientId(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
+    }
+
+    [Theory]
+    [InlineData("", false, "", "Укажите адрес, обычно 127.0.0.1.")]
+    [InlineData(null, false, "", "Укажите адрес, обычно 127.0.0.1.")]
+    [InlineData(" 127.0.0.1 ", true, "127.0.0.1", "")]
+    public void SettingsFields_host(string? text, bool ok, string value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryHost(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
+    }
+
+    [Theory]
+    [InlineData("50", true, 50, "")]
+    [InlineData("0", false, 0, "Размер истории — число от 1 до 200.")]
+    [InlineData("201", false, 0, "Размер истории — число от 1 до 200.")]
+    [InlineData("abc", false, 0, "Размер истории — число от 1 до 200.")]
+    public void SettingsFields_history_size(string text, bool ok, int value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryHistorySize(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
+    }
+
+    [Theory]
+    [InlineData("", true, "", "")]
+    [InlineData("https://example.com/feed.json", true, "https://example.com/feed.json", "")]
+    [InlineData("http://x", false, "", "Канал обновлений — адрес https:// без логина и пароля в ссылке.")]
+    public void SettingsFields_update_url(string text, bool ok, string value, string error)
+    {
+        Assert.Equal(ok, SettingsFields.TryUpdateUrl(text, out var v, out var e));
+        Assert.Equal(value, v);
+        Assert.Equal(error, e);
     }
 }

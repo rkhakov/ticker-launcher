@@ -1,11 +1,14 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using TickerLauncher.App.Native;
 using TickerLauncher.Core.History;
-using TickerLauncher.Core.Theme;
+using TickerLauncher.Core.Text;
 using TickerLauncher.Core.Ticker;
 using TickerLauncher.Ib;
 
@@ -20,6 +23,10 @@ public partial class LauncherWindow : Window
     private bool _busy;
     private DateTime _openedUtc;
     private bool _acceptDeactivate;
+    private bool _closing;
+    private int _closeVersion;
+    private int _shown;
+    private CancellationTokenSource? _launch;
 
     public LauncherWindow(AppHost host)
     {
@@ -27,15 +34,25 @@ public partial class LauncherWindow : Window
         _session = new SuggestionSession(host.History, host.Settings.DisplayGroup);
         InitializeComponent();
         Shell.RenderTransform = new TranslateTransform(0, 12);
+        UpdateStatus();
         _host.Connection.StateChanged += _ => Dispatcher.BeginInvoke(UpdateStatus);
     }
 
     public void Open(IntPtr previousForeground)
     {
         _host.Log.Info("popup show attempt previous=" + previousForeground);
-        _previous = previousForeground;
+        // Cancels a close that is still waiting for its transparent frame.
+        _closeVersion++;
+        _closing = false;
+        // The hotkey pressed while the popup is in front reports the popup itself. Focus must
+        // still go back to the window that was active before it.
+        if (previousForeground != new WindowInteropHelper(this).Handle)
+            _previous = previousForeground;
         _openedUtc = DateTime.UtcNow;
         _acceptDeactivate = false;
+        // A launch still running belongs to the popup that was closed; this one takes Enter at once.
+        _shown++;
+        _busy = false;
         _session = new SuggestionSession(_host.History, _host.Settings.DisplayGroup);
         _suppress = true;
         Input.Text = "";
@@ -48,6 +65,10 @@ public partial class LauncherWindow : Window
         UpdateLayout();
         PositionOnActiveMonitor();
         Activate();
+        // Activate raises no Activated for a window that is already active (the hotkey pressed twice),
+        // so OnActivated would never re-enable closing on deactivate.
+        if (IsActive)
+            Dispatcher.BeginInvoke(() => _acceptDeactivate = true);
         Input.Focus();
         Keyboard.Focus(Input);
         AnimateIn();
@@ -79,11 +100,33 @@ public partial class LauncherWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        NativeWin.HideFromAltTab(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        NativeWin.HideFromAltTab(new WindowInteropHelper(this).Handle);
     }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _closeVersion++; // a pending close has nothing left to hide
+        base.OnClosed(e);
+    }
+
+    /// <summary>The window that gets focus back when the popup closes.</summary>
+    internal IntPtr ReturnFocusTo => _previous;
+
+    /// <summary>Gives focus back to a window. Tests record the calls instead.</summary>
+    internal Action<IntPtr> RestoreFocus { get; set; } = NativeWin.RestoreForeground;
+
+    /// <summary>How long a close waits for its transparent frame when WPF renders nothing.</summary>
+    internal TimeSpan CloseFallback { get; set; } = TimeSpan.FromMilliseconds(200);
 
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (_closing)
+        {
+            // Closing: the popup is already transparent and focus is on its way back.
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
@@ -131,12 +174,15 @@ public partial class LauncherWindow : Window
         if (_suppress)
             return;
         _session.SetText(Input.Text);
-        ErrorLine.Text = "";
+        SetError("");
         RefreshSuggestions();
     }
 
     private void OnSuggestionClick(object sender, MouseButtonEventArgs e)
     {
+        if (_closing)
+            return;
+
         var element = e.OriginalSource as FrameworkElement;
         while (element != null && element.DataContext is not SuggestionRow)
             element = VisualTreeHelper.GetParent(element) as FrameworkElement;
@@ -157,18 +203,31 @@ public partial class LauncherWindow : Window
             return;
 
         _busy = true;
+        // A launch can outlive its popup: Esc or a click away closes it and the hotkey opens a new one.
+        // Its result then belongs to nobody: it must not write into the popup open now or close it.
+        var shown = _shown;
+        // The ticker typed last is the one TWS shows: a new launch cancels one still on its way. Closing the
+        // popup does not cancel, so Enter and then a click into TWS still opens the ticker.
+        _launch?.Cancel();
+        var launch = _launch = new CancellationTokenSource();
         var text = _session.TextForEnter();
         SetError("");
         StatusLine.Text = "Проверяю тикер…";
         try
         {
-            var result = await _host.LaunchAsync(text);
+            var result = await _host.LaunchAsync(text, launch.Token);
+            // Replaced by a newer launch: that one reports.
+            if (launch.IsCancellationRequested)
+                return;
             _host.Notify(result.Message);
+            if (shown != _shown)
+                return;
             if (result.Ok && result.Confirmed)
             {
                 StatusLine.Text = result.Message;
                 await Task.Delay(600);
-                ClosePopup();
+                if (shown == _shown)
+                    ClosePopup();
                 return;
             }
 
@@ -178,15 +237,22 @@ public partial class LauncherWindow : Window
             UpdateStatus();
             Input.Focus();
         }
+        catch (OperationCanceledException) when (launch.IsCancellationRequested)
+        {
+            // Replaced by a newer launch before it reached TWS: nothing was sent.
+        }
         catch (Exception ex)
         {
             _host.Log.Error("launch failed: " + ex.Message);
+            if (shown != _shown)
+                return;
             SetError("Не удалось связаться с TWS");
             UpdateStatus();
         }
         finally
         {
-            _busy = false;
+            if (shown == _shown)
+                _busy = false;
         }
     }
 
@@ -198,18 +264,65 @@ public partial class LauncherWindow : Window
 
     private void OnDeactivated(object sender, EventArgs e)
     {
-        if (!_acceptDeactivate || !IsVisible)
+        if (!_acceptDeactivate || !IsVisible || _closing)
             return;
         if (DateTime.UtcNow - _openedUtc < TimeSpan.FromMilliseconds(200))
             return;
         _host.Log.Info("popup closed on deactivate");
-        ClosePopup();
+        // The user clicked another window or switched to one: focus is already where they put it.
+        // Sending it back to the window from before the popup would pull them out of that window,
+        // or flash its taskbar button when Windows refuses.
+        ClosePopup(restoreFocus: false);
     }
 
-    private void ClosePopup()
+    // The window is layered (AllowsTransparency), and Show puts its last rendered frame back on screen
+    // until WPF renders a new one. So the content goes transparent first and the window hides only
+    // after that frame was rendered; otherwise the previous popup flashes for a frame on the next open.
+    // Focus goes back at once: the hotkey pressed meanwhile then sees the right foreground window.
+    private void ClosePopup(bool restoreFocus = true)
     {
-        Hide();
-        NativeWin.RestoreForeground(_previous);
+        if (!IsVisible || _closing)
+            return;
+
+        _closing = true;
+        var close = ++_closeVersion;
+        Shell.BeginAnimation(OpacityProperty, null);
+        Shell.Opacity = 0;
+        if (restoreFocus)
+            RestoreFocus(_previous);
+
+        var frames = 0;
+        var finished = false;
+        // If WPF renders nothing (the desktop is locked, say), the popup still hides; the next open
+        // may then flash the old frame once, as it did before this wait existed.
+        var fallback = new DispatcherTimer { Interval = CloseFallback };
+        void OnRendering(object? sender, EventArgs e)
+        {
+            // The first callback renders the transparent content, the second comes a frame later.
+            if (++frames >= 2)
+                Finish();
+        }
+
+        void Finish()
+        {
+            if (finished)
+                return;
+            finished = true;
+            CompositionTarget.Rendering -= OnRendering;
+            fallback.Stop();
+            // Out of the render callback: hiding runs App's IsVisibleChanged handlers (update restart).
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (close != _closeVersion)
+                    return;
+                _closing = false;
+                Hide();
+            });
+        }
+
+        fallback.Tick += (_, _) => Finish();
+        CompositionTarget.Rendering += OnRendering;
+        fallback.Start();
     }
 
     private void RefreshSuggestions()
@@ -223,15 +336,19 @@ public partial class LauncherWindow : Window
             if (specified && TickerParser.TryParse(Input.Text, group, out var parsed, out _))
                 group = parsed.DisplayGroup;
             var shown = TickerParser.WithGroupPrefix(group, specified, symbol);
-            rows.Add(new SuggestionRow(shown, index == _session.SelectedIndex));
+            var entry = _host.History.Find(symbol);
+            rows.Add(new SuggestionRow(shown, entry?.Name ?? "", entry?.Exchange ?? "", index == _session.SelectedIndex));
         }
 
         Suggestions.ItemsSource = rows;
-        Placeholder.Visibility = string.IsNullOrEmpty(Input.Text) ? Visibility.Visible : Visibility.Collapsed;
-        var target = TickerParser.PeekGroup(Input.Text, _host.Settings.DisplayGroup);
-        GroupChip.Background = Frozen(UiPalette.GroupFill(target));
-        GroupChipText.Foreground = Frozen(UiPalette.GroupText(target));
-        GroupChipText.Text = "Группа " + target.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var empty = string.IsNullOrEmpty(Input.Text);
+        Placeholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        RecentHeader.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        ListSection.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var target = TickerParser.PeekGroup(Input.Text, _host.Settings.DisplayGroup).ToString(CultureInfo.InvariantCulture);
+        GroupChip.SetResourceReference(Border.BackgroundProperty, "Group" + target);
+        GroupChipText.SetResourceReference(TextBlock.ForegroundProperty, "Group" + target + "Text");
+        GroupChipText.Text = "Группа " + target;
     }
 
     private void SetError(string text)
@@ -239,17 +356,10 @@ public partial class LauncherWindow : Window
         ErrorLine.Text = text;
         var visible = !string.IsNullOrEmpty(text);
         ErrorLine.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        Shell.BorderBrush = visible
-            ? TryFindResource("Danger") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.IndianRed
-            : TryFindResource("CardBorder") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Transparent;
-        Shell.BorderThickness = new Thickness(visible ? 2 : 1);
-    }
-
-    private static SolidColorBrush Frozen(string hex)
-    {
-        var brush = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
-        brush.Freeze();
-        return brush;
+        if (visible)
+            InputFrame.SetResourceReference(Border.BorderBrushProperty, "AppDanger");
+        else
+            InputFrame.BorderBrush = System.Windows.Media.Brushes.Transparent;
     }
 
     private static bool GroupSpecified(string text) =>
@@ -257,12 +367,11 @@ public partial class LauncherWindow : Window
 
     private void UpdateStatus()
     {
-        StatusLine.Text = _host.Connection.State switch
-        {
-            TickerLauncher.Ib.LinkState.Connected => "TWS подключена",
-            TickerLauncher.Ib.LinkState.Connecting => "Подключение к TWS…",
-            _ => "Нет соединения с TWS"
-        };
+        var state = _host.Connection.State;
+        var connected = state == TickerLauncher.Ib.LinkState.Connected;
+        var connecting = state == TickerLauncher.Ib.LinkState.Connecting;
+        StatusLine.Text = ConnectionText.Footer(connected, connecting, _host.Settings.Port);
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, connected ? "AppSuccess" : connecting ? "AppWarning" : "AppDanger");
     }
 
     private void PositionOnActiveMonitor()
@@ -278,5 +387,5 @@ public partial class LauncherWindow : Window
         Top = bounds.Top / scaleY + bounds.Height / scaleY * 0.22;
     }
 
-    private sealed record SuggestionRow(string Text, bool Selected);
+    private sealed record SuggestionRow(string Text, string Name, string Exchange, bool Selected);
 }

@@ -58,6 +58,12 @@ public sealed class FakeTwsServer : IDisposable
 
     public bool RejectClientId { get; set; }
 
+    /// <summary>While set and not signalled, contractDetailsEnd waits: a contract lookup stays in flight.</summary>
+    public ManualResetEventSlim? HoldContractEnd { get; set; }
+
+    /// <summary>While set and not signalled, the echo of updateDisplayGroup waits: the update is sent, not yet confirmed.</summary>
+    public ManualResetEventSlim? HoldUpdateEcho { get; set; }
+
     public List<int> RawMessageIds { get; } = [];
 
     public List<int> LogicalMessageIds { get; } = [];
@@ -274,6 +280,7 @@ public sealed class FakeTwsServer : IDisposable
             });
         }
 
+        HoldContractEnd?.Wait(TimeSpan.FromSeconds(10));
         Send(stream, IncomingMessage.ContractDataEnd, new ContractDataEnd { ReqId = captured.ReqId });
     }
 
@@ -328,6 +335,7 @@ public sealed class FakeTwsServer : IDisposable
         if (!applied)
             return;
 
+        HoldUpdateEcho?.Wait(TimeSpan.FromSeconds(10));
         Send(stream, IncomingMessage.DisplayGroupUpdated, new DisplayGroupUpdated
         {
             ReqId = reqId,

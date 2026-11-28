@@ -1,0 +1,164 @@
+<UserControl x:Class="TickerLauncher.App.Windows.Settings.ConnectionPage"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             UseLayoutRounding="True"
+             TextOptions.TextFormattingMode="Display">
+  <!-- The section sits in a Frame: window resources and these two text settings do not reach it. -->
+  <UserControl.Resources>
+    <!-- Rows as in «Основное»: icon, title with a muted line under it, control on the right. -->
+    <Style x:Key="Row" TargetType="ui:CardControl" BasedOn="{StaticResource DefaultUiCardControlStyle}">
+      <Setter Property="Margin" Value="0,0,0,4"/>
+      <Setter Property="Padding" Value="16,12"/>
+      <Setter Property="MinHeight" Value="60"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="IsTabStop" Value="False"/>
+    </Style>
+    <Style x:Key="RowIcon" TargetType="ui:SymbolIcon">
+      <Setter Property="FontSize" Value="20"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppTextSecondary}"/>
+    </Style>
+    <!-- A card taller than a row keeps its icon beside the first line, as an expander does. -->
+    <Style x:Key="TopIcon" TargetType="ui:SymbolIcon" BasedOn="{StaticResource RowIcon}">
+      <Setter Property="VerticalAlignment" Value="Top"/>
+      <Setter Property="Margin" Value="0,0,14,0"/>
+    </Style>
+    <Style x:Key="RowTitle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14"/>
+    </Style>
+    <Style x:Key="RowHint" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Margin" Value="0,2,0,0"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppTextSecondary}"/>
+    </Style>
+    <Style x:Key="RowError" TargetType="TextBlock" BasedOn="{StaticResource RowHint}">
+      <Setter Property="Margin" Value="0,4,0,0"/>
+      <Setter Property="Foreground" Value="{DynamicResource AppDanger}"/>
+      <Setter Property="Visibility" Value="Collapsed"/>
+    </Style>
+    <Style x:Key="Field" TargetType="ui:TextBox" BasedOn="{StaticResource {x:Type ui:TextBox}}">
+      <Setter Property="ClearButtonEnabled" Value="False"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </UserControl.Resources>
+
+  <!-- The navigation frame does not scroll the section, so the section scrolls itself. The bottom
+       margin lets the last row scroll clear of the «Сохранено» note and the warning bar. -->
+  <ui:DynamicScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="24,12,24,72">
+      <TextBlock Text="Подключение" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"/>
+
+      <!-- Status: state, address, the last error and the two actions. The check result opens under the buttons. -->
+      <ui:CardControl Style="{StaticResource Row}">
+        <ui:CardControl.Header>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <ui:SymbolIcon x:Name="StatusIcon" Symbol="PlugDisconnected24" Style="{StaticResource TopIcon}"/>
+            <StackPanel Grid.Column="1">
+              <TextBlock x:Name="StatusTitle" Style="{StaticResource RowTitle}"/>
+              <TextBlock x:Name="StatusHint" Style="{StaticResource RowHint}"/>
+              <TextBlock x:Name="StatusError" Style="{StaticResource RowError}"/>
+              <WrapPanel Margin="0,12,0,0">
+                <ui:Button x:Name="TestButton" Content="Проверить соединение" Margin="0,0,8,0" Click="OnSelfTest"/>
+                <ui:Button Content="Переподключить" Click="OnReconnect"/>
+              </WrapPanel>
+              <ui:InfoBar x:Name="TestResult" Margin="0,12,0,0" IsOpen="False" IsClosable="True"/>
+            </StackPanel>
+          </Grid>
+        </ui:CardControl.Header>
+      </ui:CardControl>
+
+      <!-- Account: the two standard ports, or any other one typed in. Choosing applies at once. -->
+      <ui:CardControl Style="{StaticResource Row}">
+        <ui:CardControl.Header>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <ui:SymbolIcon Symbol="Wallet24" Style="{StaticResource TopIcon}"/>
+            <StackPanel Grid.Column="1">
+              <TextBlock Text="Счёт" Style="{StaticResource RowTitle}"/>
+              <StackPanel Margin="0,6,0,0">
+                <RadioButton x:Name="PaperChoice" GroupName="Account" Content="Paper (7497)" Tag="7497" Checked="OnPickPort"/>
+                <RadioButton x:Name="LiveChoice" GroupName="Account" Content="Live (7496)" Tag="7496" Checked="OnPickPort"/>
+                <StackPanel Orientation="Horizontal">
+                  <RadioButton x:Name="OtherChoice" GroupName="Account" Content="Другой порт" Checked="OnPickOtherPort"/>
+                  <ui:TextBox x:Name="PortBox"
+                              Style="{StaticResource Field}"
+                              Width="96"
+                              Margin="12,0,0,0"
+                              AutomationProperties.Name="Порт"
+                              PreviewKeyDown="OnFieldKey"
+                              LostKeyboardFocus="OnFieldLeft"/>
+                </StackPanel>
+              </StackPanel>
+              <TextBlock x:Name="PortError" Style="{StaticResource RowError}"/>
+              <ui:InfoBar x:Name="LiveWarning"
+                          Margin="0,12,0,0"
+                          Severity="Warning"
+                          IsClosable="False"
+                          IsOpen="False"
+                          Message="Сначала проверьте всё на paper."/>
+            </StackPanel>
+          </Grid>
+        </ui:CardControl.Header>
+      </ui:CardControl>
+
+      <!-- The fields line up with the header text, past the icon column, as in Windows settings. -->
+      <ui:CardExpander Margin="0,0,0,4" Padding="16,12" ContentPadding="50,12,16,16">
+        <ui:CardExpander.Icon>
+          <ui:SymbolIcon Symbol="Settings24" Style="{StaticResource RowIcon}"/>
+        </ui:CardExpander.Icon>
+        <ui:CardExpander.Header>
+          <StackPanel>
+            <TextBlock Text="Дополнительно" Style="{StaticResource RowTitle}"/>
+            <TextBlock Text="Адрес и clientId" Style="{StaticResource RowHint}"/>
+          </StackPanel>
+        </ui:CardExpander.Header>
+        <StackPanel>
+          <TextBlock Text="TWS на этом компьютере. 7497 — paper, 7496 — live." Style="{StaticResource RowHint}" Margin="0,0,0,12"/>
+          <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+              <TextBlock Text="Адрес" Style="{StaticResource RowTitle}"/>
+              <TextBlock x:Name="HostError" Style="{StaticResource RowError}"/>
+            </StackPanel>
+            <ui:TextBox x:Name="HostBox"
+                        Grid.Column="1"
+                        Style="{StaticResource Field}"
+                        Width="200"
+                        AutomationProperties.Name="Адрес"
+                        PreviewKeyDown="OnFieldKey"
+                        LostKeyboardFocus="OnFieldLeft"/>
+          </Grid>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+              <TextBlock Text="clientId" Style="{StaticResource RowTitle}"/>
+              <TextBlock x:Name="ClientIdError" Style="{StaticResource RowError}"/>
+            </StackPanel>
+            <ui:TextBox x:Name="ClientIdBox"
+                        Grid.Column="1"
+                        Style="{StaticResource Field}"
+                        Width="200"
+                        AutomationProperties.Name="clientId"
+                        PreviewKeyDown="OnFieldKey"
+                        LostKeyboardFocus="OnFieldLeft"/>
+          </Grid>
+        </StackPanel>
+      </ui:CardExpander>
+    </StackPanel>
+  </ui:DynamicScrollViewer>
+</UserControl>

@@ -7,6 +7,7 @@ using System.Windows.Media.Imaging;
 using TickerLauncher.App.Theme;
 using TickerLauncher.App.Tray;
 using TickerLauncher.App.Windows;
+using TickerLauncher.App.Windows.Settings;
 using TickerLauncher.Core.History;
 using TickerLauncher.Core.Logging;
 using TickerLauncher.Core.Settings;
@@ -15,6 +16,7 @@ using Xunit;
 
 namespace TickerLauncher.App.Tests;
 
+[Collection("Wpf")]
 public class StaStartupTests
 {
     [Fact]
@@ -59,19 +61,12 @@ public class StaStartupTests
     public void Launcher_and_settings_windows_can_be_shown_on_an_sta_thread()
     {
         Exception? error = null;
-        var done = new ManualResetEventSlim(false);
-        var thread = new Thread(() =>
+        Assert.True(WpfThread.Run(() =>
         {
             try
             {
                 var app = System.Windows.Application.Current ?? new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                if (!app.Resources.MergedDictionaries.OfType<ResourceDictionary>().Any(item => item.Source?.OriginalString.Contains("Controls.xaml", StringComparison.OrdinalIgnoreCase) == true))
-                {
-                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                    {
-                        Source = new Uri("pack://application:,,,/TickerLauncher;component/Theme/Controls.xaml", UriKind.Absolute)
-                    });
-                }
+                ThemeManager.EnsureResources(app);
 
                 var dir = Path.Combine(Path.GetTempPath(), "tl-sta-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(dir);
@@ -86,7 +81,7 @@ public class StaStartupTests
                     new RollingFileLog(Path.Combine(dir, "log.txt")),
                     new TwConnection(new TwConnectionOptions { Port = 1, ConnectTimeout = TimeSpan.FromMilliseconds(200) }),
                     new TickerLauncher.App.Native.GlobalHotkey());
-                host.History.Remember("AAPL");
+                host.History.Remember("AAPL", "Apple Inc.", "NASDAQ");
                 host.History.Remember("AMD");
                 ThemeManager.Apply("dark");
                 var launcher = new LauncherWindow(host);
@@ -100,7 +95,6 @@ public class StaStartupTests
                 SaveTray(shots);
                 Capture(settings, launcher, shots, "dark");
                 ThemeManager.Apply("light");
-                settings.LoadFrom(host.Settings);
                 Capture(settings, launcher, shots, "light");
                 foreach (var name in new[] { "settings-dark.png", "settings-dark-hover.png", "popup-dark.png", "settings-light.png", "settings-light-hover.png", "popup-light.png" })
                 {
@@ -121,15 +115,7 @@ public class StaStartupTests
             {
                 error = ex;
             }
-            finally
-            {
-                done.Set();
-            }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.IsBackground = true;
-        thread.Start();
-        Assert.True(done.Wait(TimeSpan.FromSeconds(45)), "STA window construction hung");
+        }, TimeSpan.FromSeconds(45)), "STA window construction hung");
         Assert.Null(error?.ToString());
     }
 
@@ -146,29 +132,67 @@ public class StaStartupTests
 
     private static void Capture(SettingsWindow settings, LauncherWindow launcher, string directory, string theme)
     {
-        var button = FindButton(settings, "Проверить соединение");
+        settings.ShowPage(SettingsPage.General);
+        SettingsWindowTests.WaitForSection(settings, SettingsPage.General);
         Save(settings, Path.Combine(directory, "settings-" + theme + ".png"));
-        button.Background = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverBg"];
-        button.Foreground = (System.Windows.Media.Brush)System.Windows.Application.Current.Resources["SecondaryHoverFg"];
+        settings.ShowPage(SettingsPage.Connection);
+        SettingsWindowTests.WaitForSection(settings, SettingsPage.Connection);
+        // The hover look of a WPF-UI button: its template paints MouseOverBackground while the pointer is over it.
+        var button = FindButton(settings, "Проверить соединение");
+        button.Background = button.MouseOverBackground;
+        button.BorderBrush = button.MouseOverBorderBrush;
         settings.UpdateLayout();
         Save(settings, Path.Combine(directory, "settings-" + theme + "-hover.png"));
         var input = (System.Windows.Controls.TextBox)launcher.FindName("Input");
+        // Same state for both themes: "A" typed, then one ↓ highlights the first row.
+        input.Text = "";
         input.Text = "A";
+        PressKey(input, System.Windows.Input.Key.Down);
         launcher.UpdateLayout();
+        var name = FindVisibleText(launcher, "Apple Inc.");
+        var footer = FindVisibleText(launcher, "Нет соединения с TWS");
+        if (footer.TranslatePoint(new System.Windows.Point(), launcher).Y <= name.TranslatePoint(new System.Windows.Point(), launcher).Y)
+            throw new InvalidOperationException("connection status is not below the suggestions");
         Save(launcher, Path.Combine(directory, "popup-" + theme + ".png"));
     }
 
-    private static System.Windows.Controls.Button FindButton(DependencyObject root, string content)
+    private static void PressKey(System.Windows.Controls.TextBox target, System.Windows.Input.Key key)
     {
-        var found = FindButtonOrNull(root, content);
-        if (found == null)
-            throw new InvalidOperationException("button not found: " + content);
+        var source = PresentationSource.FromVisual(target) ?? throw new InvalidOperationException("input has no presentation source");
+        target.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key)
+        {
+            RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent
+        });
+    }
+
+    private static System.Windows.Controls.TextBlock FindVisibleText(DependencyObject root, string text)
+    {
+        var found = FindTextOrNull(root, text);
+        if (found == null || !found.IsVisible)
+            throw new InvalidOperationException("visible text not found: " + text);
         return found;
     }
 
-    private static System.Windows.Controls.Button? FindButtonOrNull(DependencyObject root, string content)
+    internal static System.Windows.Controls.TextBlock? FindTextOrNull(DependencyObject root, string text)
     {
-        if (root is System.Windows.Controls.Button button && button.Content as string == content)
+        if (root is System.Windows.Controls.TextBlock block && block.Text == text)
+            return block;
+        for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var found = FindTextOrNull(System.Windows.Media.VisualTreeHelper.GetChild(root, index), text);
+            if (found != null)
+                return found;
+        }
+
+        return null;
+    }
+
+    private static Wpf.Ui.Controls.Button FindButton(DependencyObject root, string content) =>
+        FindButtonOrNull(root, content) ?? throw new InvalidOperationException("button not found: " + content);
+
+    private static Wpf.Ui.Controls.Button? FindButtonOrNull(DependencyObject root, string content)
+    {
+        if (root is Wpf.Ui.Controls.Button button && button.Content as string == content)
             return button;
         for (var index = 0; index < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); index++)
         {
@@ -193,6 +217,16 @@ public class StaStartupTests
         var width = Math.Max(1, (int)Math.Ceiling(window.ActualWidth));
         var height = Math.Max(1, (int)Math.Ceiling(window.ActualHeight));
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        if (window is Wpf.Ui.Controls.FluentWindow)
+        {
+            // Mica is drawn by DWM and never reaches RenderTargetBitmap. Put the solid fallback
+            // (what Windows 10 shows) under the window so the picture is not see-through.
+            var backdrop = new System.Windows.Media.DrawingVisual();
+            using (var context = backdrop.RenderOpen())
+                context.DrawRectangle((System.Windows.Media.Brush)System.Windows.Application.Current.Resources["ApplicationBackgroundBrush"], null, new Rect(0, 0, width, height));
+            bitmap.Render(backdrop);
+        }
+
         bitmap.Render(window);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
