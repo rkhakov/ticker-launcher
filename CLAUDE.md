@@ -8,19 +8,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Команды
 
-```powershell
-dotnet build TickerLauncher.sln -c Release
-dotnet test TickerLauncher.sln -c Release
-dotnet test tests\TickerLauncher.Ib.Tests -c Release
-dotnet test tests\TickerLauncher.Core.Tests -c Release --filter "FullyQualifiedName~Parses_tickers_and_group_prefix"
-dotnet run --project src\TickerLauncher.App
-```
+Нужны Windows и .NET 10 SDK. Порядок действий описан в скиллах проекта:
 
-- Нужен .NET 10 SDK, CI ставит `10.0.x`.
-- Смоук-тест, как в CI: после сборки `src\TickerLauncher.App\bin\Release\net10.0-windows\TickerLauncher.exe --smoke-test` должен завершиться с кодом 0 за 20 секунд. В журнале должны быть `tray created`, `popup shown`, `exe icon embedded=True` и не должно быть ` ERROR `. CI удаляет журнал перед запуском, а локально он дописывается, поэтому смотрите только новые строки. Если программа уже запущена, смоук-копия только подаёт сигнал первой и выходит без `tray created`. Смоук-прогон не трогает автозапуск в реестре.
-- `TL_SCREENSHOT_DIR` — папка, куда тесты `TickerLauncher.App.Tests` сохраняют скриншоты окон. CI падает, если скриншотов нет, и выкладывает их артефактом на 7 дней. Ошибка самой выкладки, например из-за квоты хранилища, CI не роняет.
-- Self-contained сборка: `dotnet publish src\TickerLauncher.App\TickerLauncher.App.csproj -c Release -r win-x64 --self-contained true`.
-- Установщик и проверку обновления делает `.github/scripts/velopack.ps1` (vpk 1.2.161): упаковывает, ставит, затем обновляет копию через локальный канал `lab-feed`, заданный в `TICKERLAUNCHER_UPDATE_URL`. Подпись и выкладка релиза работают только при наличии секретов CI.
+- тесты и скриншоты окон: `running-tests` (`.claude/skills/running-tests/SKILL.md`);
+- приложение, установщик, версия и смоук-тест: `building-installer` (`.claude/skills/building-installer/SKILL.md`).
+
+На рабочем компьютере не запускайте `.github/scripts/velopack.ps1` и шаг смоук-теста из `ci.yml`: они закрывают программу и удаляют журнал, а скрипт ещё ставит и удаляет копии с `packId` установленной программы.
+
 - Линтера и форматтера нет. Тесты Core и Ib не используют WPF и идут и на Linux; App собирается и тестируется только на Windows. Тесты Core, которым нужны блокировка файлов или права доступа Windows, помечены `[WindowsFact]` и на других системах пропускаются. Тесты App, которые трогают `System.Windows.Application`, выполняются через `WpfThread.Run`: это один общий STA-поток, потому что `Application` в процессе одно и привязано к потоку.
 - Дизайн и план редизайна окон лежат в `docs/superpowers/specs` и `docs/superpowers/plans`.
 - Иконку рисует код: `dotnet run tools\make-icon.cs` пересобирает `assets\app.ico` и `assets\icon-1024.png`, а `dotnet run tools\make-icon.cs -- <папка>` ещё кладёт туда `preview.png` со всеми размерами и точкой статуса трея. Сами файлы иконки руками не правятся. Размеры до 48 px выровнены по пикселям, а до 32 px включительно рисуются упрощённо, без лупы.
@@ -63,5 +57,14 @@ WPF-UI подключается в `App.xaml` (`ThemesDictionary` + `ControlsDic
 - Журнал: `%LOCALAPPDATA%\TickerLauncher\logs\ticker-launcher.log`. Туда пишется каждый шаг запуска и любое исключение.
 - Установленная копия: `%LocalAppData%\TickerLauncherApp`.
 - Порты TWS по умолчанию: 7497 (paper) и 7496 (live), clientId 77.
-- На коммиты в `main` и PR CI запускает только тесты (задание `test`). Публикация, смоук-тест и установщик (задание `package`) идут по тегу `v*` или вручную через Run workflow. Перед релизом, если менялись упаковка, запуск или обновление, запустите `package` вручную.
-- Версии ручных сборок CI: `1.0.0-ci.<номер запуска>`; тег `v*` публикует релиз в этом же приватном репозитории.
+
+## CI
+
+- На коммиты в `main` и PR запускаются только тесты (задание `test`). CI падает, если тесты не сохранили скриншоты. Ошибка выкладки скриншотов, например из-за квоты, его не роняет.
+- Задание `package` собирает установщик и проверяет установку и обновление (`velopack.ps1`). Оно идёт после тестов по тегу `v*` или вручную через Run workflow. Перед релизом, если менялись упаковка, запуск или обновление, запустите его вручную. Подпись включается, только если заданы секреты Azure.
+- Тег `v*` публикует релиз в этом же приватном репозитории. Версии ручных сборок: `1.0.0-ci.<номер запуска>`. Артефакты хранятся 7 дней.
+
+## Документация TWS API
+
+- [TWS API](https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/), [Display groups](https://interactivebrokers.github.io/tws-api/display_groups.html), [формат `updateDisplayGroup`](https://www.interactivebrokers.com/docs/tws-api/doc/tws-ui-display-groups/update-display-group.md).
+- Коды: 502 — порт закрыт или API выключен, 326 — clientId занят, 200 — нет такого контракта. Сообщения ферм маркет-даты (2104, 2106 и похожие) ошибкой не считаются.
