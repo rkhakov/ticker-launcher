@@ -4,7 +4,7 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         Title="Ticker Launcher"
         Icon="pack://application:,,,/TickerLauncher;component/assets/app.ico"
-        Width="648"
+        Width="600"
         SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -53,15 +53,11 @@
 
   <!-- Solid background, not Mica/Acrylic: see Task 5 in docs/superpowers/plans/2026-11-27-ui-redesign.md. -->
   <Border x:Name="Shell"
-          Margin="24,16,24,32"
           CornerRadius="8"
           BorderThickness="1"
           Background="{DynamicResource ApplicationBackgroundBrush}"
           BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}"
           RenderOptions.ClearTypeHint="Enabled">
-    <Border.Effect>
-      <DropShadowEffect BlurRadius="32" ShadowDepth="8" Direction="270" Opacity="0.4" Color="#000000"/>
-    </Border.Effect>
     <StackPanel>
       <Border x:Name="InputFrame" Margin="6,6,6,0" Padding="10,6" CornerRadius="6" BorderThickness="2" BorderBrush="Transparent">
         <Grid>
