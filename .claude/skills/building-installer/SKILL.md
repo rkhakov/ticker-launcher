@@ -1,28 +1,28 @@
 ---
 name: building-installer
-description: Use when building Ticker Launcher or its Setup.exe locally ("собери приложение", "собери установщик"), choosing a version for a local build, checking a built copy, or when Setup offers Repair instead of an update, or when considering running velopack.ps1 on a developer PC.
+description: Use when building Ticker Launcher or its Setup.exe locally ("build the app", "build the installer"), choosing a version for a local build, checking a built copy, or when Setup offers Repair instead of an update, or when considering running velopack.ps1 on a developer PC.
 ---
 
-# Сборка приложения и установщика Ticker Launcher
+# Building the Ticker Launcher app and installer
 
-Локальная сборка только создаёт файлы в `publish\`, эта папка в `.gitignore`. Команды для PowerShell 5.1, из корня рабочей копии. Нужны Windows и .NET 10 SDK.
+A local build only creates files in `publish\`, which is in `.gitignore`. The commands are for PowerShell 5.1, run from the root of the working copy. You need Windows and the .NET 10 SDK.
 
-**На рабочем компьютере не запускайте `.github/scripts/velopack.ps1` и шаг смоук-теста из `ci.yml`.** Они закрывают запущенный Ticker Launcher и удаляют его журнал. `velopack.ps1` ещё ставит и удаляет копии с тем же `packId`, что у установленной программы. Они рассчитаны на чистую машину CI.
+**On a work computer, do not run `.github/scripts/velopack.ps1` or the smoke test step from `ci.yml`.** They close a running Ticker Launcher and delete its log. `velopack.ps1` also installs and removes copies with the same `packId` as the installed app. They are meant for a clean CI machine.
 
-## Что нужно собрать
+## What to build
 
-| Задача | Что делать |
+| Task | What to do |
 |---|---|
-| Проверить, что код собирается | `dotnet build TickerLauncher.sln -c Release` |
-| Запустить из исходников | Закрыть запущенный Ticker Launcher через меню в трее, затем `dotnet run --project src\TickerLauncher.App`. Это обычный запуск: он читает настоящие настройки и может подключиться к TWS |
-| Приложение без установщика | Шаги 1–2 без строк про `vpk` |
-| Установщик | Шаги 1–4 |
-| Установщик с проверкой установки и обновления | Только CI: Actions → **ci** → **Run workflow**. Запускайте с разрешения пользователя. Там своя версия `1.0.0-ci.N`: она старше релизов, поверх них её не ставить |
-| Релиз | Тег `v*`, только по прямой просьбе. Локальный файл в Release не загружайте |
+| Check that the code builds | `dotnet build TickerLauncher.sln -c Release` |
+| Run from source | Close a running Ticker Launcher through its tray menu, then `dotnet run --project src\TickerLauncher.App`. This is a normal run: it reads the real settings and may connect to TWS |
+| The app without the installer | Steps 1–2 without the `vpk` lines |
+| The installer | Steps 1–4 |
+| The installer with installation and update checks | CI only: Actions → **ci** → **Run workflow**. Start it only with the user's permission. CI uses its own version, `1.0.0-ci.N`, which is lower than the release versions, so do not install that build over a release |
+| A release | A `v*` tag, only when explicitly asked. Do not upload a local file to a Release |
 
-## 1. Коммит и версия
+## 1. Commit and version
 
-Если просили собрать `main`, убедитесь, что `HEAD` совпадает со свежим `origin/main`. Чужие изменения не сбрасывайте.
+If asked to build `main`, make sure that `HEAD` matches an up-to-date `origin/main`. Do not discard other people's changes.
 
 ```powershell
 git fetch origin --tags
@@ -32,26 +32,26 @@ git rev-parse HEAD origin/main
 git tag --list "v*" --sort=-v:refname | Select-Object -First 1
 $sq = "$env:LOCALAPPDATA\TickerLauncherApp\current\sq.version"
 if (Test-Path $sq) { (Select-String -Path $sq -Pattern "<version>").Line.Trim() }
-# уже собранные установщики во всех рабочих копиях
+# installers already built in any of the working copies
 git worktree list --porcelain | Select-String "^worktree (.+)$" | ForEach-Object {
     Get-ChildItem (Join-Path $_.Matches[0].Groups[1].Value "publish") -Recurse -Filter "TickerLauncherApp-*-full.nupkg" -ErrorAction SilentlyContinue
 } | Select-Object FullName, LastWriteTime | Format-List
 ```
 
-Возьмите большую из двух версий: последнего тега и установленной. Если это `X.Y.Z`, версия сборки — `X.Y.(Z+1)-local.1`: после `2.0.0` это `2.0.1-local.1`. Она новее `2.0.0`, но старше будущей `2.0.1`. Если это уже `X.Y.Z-local.N`, берите `X.Y.Z-local.(N+1)`. Если команда нашла сборку с таким номером, увеличьте `N`. Отдавали ли её кому-то, по файлам не узнать. Если пользователь об этом не говорил, не спрашивайте заранее, а напишите в отчёте, что в таком случае нужно пересобрать со следующим `N`.
+Take the higher of two versions: the latest tag and the installed one. If it is `X.Y.Z`, the build version is `X.Y.(Z+1)-local.1`: after `2.0.0` it is `2.0.1-local.1`. That is higher than `2.0.0` but lower than the future `2.0.1`. If it is already `X.Y.Z-local.N`, use `X.Y.Z-local.(N+1)`. If the command found a build with that number, increase `N`. The files cannot tell you whether that build was given to anyone. If the user has not mentioned it, do not ask in advance; instead, say in the report that if it was, the build must be redone with the next `N`.
 
-С тем же номером Setup предложит Repair, а не обновление.
+If the build version is the same as the installed one, Setup offers Repair instead of an update.
 
-## 2. Сборка
+## 2. Build
 
-Сначала прогоните тесты. **REQUIRED SUB-SKILL:** running-tests. Если тесты упали, установщик не собирайте.
+Run the tests first. **REQUIRED SUB-SKILL:** running-tests. If the tests fail, do not build the installer.
 
-`vpk` скачивается с nuget.org. Если пользователь просил собрать установщик, это уже разрешение на него. Версия должна быть такой же, как в `velopack.ps1`. Параметры `vpk pack` тоже сверьте с ним: если они разошлись, берите их оттуда.
+`vpk` is downloaded from nuget.org. If the user asked you to build the installer, that already gives permission for the download. Its version must be the same as in `velopack.ps1`. Compare the `vpk pack` parameters with that script too: if they differ, use the ones from the script.
 
 ```powershell
 $ErrorActionPreference = "Stop"
 function Assert-Exit { if ($LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" } }
-$v = "2.0.1-local.1"   # версия из шага 1
+$v = "2.0.1-local.1"   # the version from step 1
 $out = "$PWD\publish\$v"
 $tools = "$PWD\publish\tools"
 if (Test-Path $out) { throw "$out already exists: increase N" }
@@ -64,37 +64,37 @@ if (-not (Test-Path "$tools\vpk.exe")) { dotnet tool install vpk --tool-path $to
 Assert-Exit
 ```
 
-## 3. Проверка файлов
+## 3. Check the files
 
 ```powershell
-$v = "2.0.1-local.1"   # версия из шага 1
+$v = "2.0.1-local.1"   # the version from step 1
 $out = "$PWD\publish\$v"
-(Get-Item "$out\app\TickerLauncher.exe").VersionInfo.ProductVersion   # должно совпасть с $v
+(Get-Item "$out\app\TickerLauncher.exe").VersionInfo.ProductVersion   # must match $v
 Get-ChildItem "$out\installer" | Select-Object Name, Length
 $setup = "$out\installer\TickerLauncherApp-win-Setup.exe"
 (Get-FileHash $setup).Hash
 (Get-AuthenticodeSignature $setup).Status
 ```
 
-В папке должны быть непустые `TickerLauncherApp-win-Setup.exe`, `TickerLauncherApp-<версия>-full.nupkg` и `releases.win.json`. Без секретов Azure статус подписи — `NotSigned`, и SmartScreen может показать предупреждение.
+The folder must contain non-empty `TickerLauncherApp-win-Setup.exe`, `TickerLauncherApp-<version>-full.nupkg` and `releases.win.json` files. Without the Azure secrets the signature status is `NotSigned`, and SmartScreen may show a warning.
 
-Setup на рабочем компьютере сами не запускайте: он обновит установленную программу.
+Do not run Setup yourself on a work computer: it would update the installed app.
 
-Если Defender нашёл угрозу, остановитесь и сообщите её название и файл. Защиту не отключайте, исключения не добавляйте, файл из карантина не восстанавливайте.
+If Defender finds a threat, stop and report its name and the file. Do not turn off protection, add exclusions or restore the file from quarantine.
 
-## 4. Смоук-тест собранной программы
+## 4. Smoke test the built app
 
-Если Ticker Launcher запущен, вторая копия только подаст сигнал первой и выйдет с кодом 0: **это не проверка**. Сами процесс не завершайте. Попросите закрыть программу через меню в трее или напишите «смоук-тест не выполнен».
+If Ticker Launcher is running, a second instance only signals the first one and exits with code 0: **this is not a check**. Do not end the process yourself. Ask the user to close the app through its tray menu, or report "smoke test not run".
 
-Смоук-тест ненадолго открывает окна, читает настоящие настройки и пишет в обычный журнал. К TWS он не подключается и автозапуск не меняет.
+The smoke test briefly opens windows, reads the real settings and writes to the regular log. It does not connect to TWS or change autostart.
 
 ```powershell
-$v = "2.0.1-local.1"   # версия из шага 1
+$v = "2.0.1-local.1"   # the version from step 1
 $exe = "$PWD\publish\$v\app\TickerLauncher.exe"
 if (Get-Process TickerLauncher -ErrorAction SilentlyContinue) { throw "Ticker Launcher is running: smoke test not run" }
 $log = "$env:LOCALAPPDATA\TickerLauncher\logs\ticker-launcher.log"
 $p = Start-Process $exe -ArgumentList "--smoke-test" -PassThru
-$null = $p.Handle   # без этого ExitCode в PowerShell 5.1 может быть пустым
+$null = $p.Handle   # without this, ExitCode may be empty in PowerShell 5.1
 if (-not $p.WaitForExit(20000)) { Stop-Process -Id $p.Id -Force; throw "smoke test timed out" }
 "exit=$($p.ExitCode)"
 $lines = @(Get-Content $log -Encoding UTF8)
@@ -106,14 +106,14 @@ foreach ($t in "version $v", "tray created", "popup shown", "exe icon embedded=T
 }
 ```
 
-Успех: код 0, первые четыре строки `True`, а ` ERROR ` — `False`. Проверяются только строки журнала, начиная с этого запуска.
+Success: the exit code is 0, the first four lines are `True`, and ` ERROR ` is `False`. Only log lines from the start of this run are checked.
 
-## Что написать в отчёте
+## What to report
 
-- Коммит и были ли незакоммиченные изменения.
-- Версия и как она выбрана.
-- Полные пути к папке приложения и к Setup, размер и SHA-256 Setup, статус подписи.
-- Итог тестов и смоук-теста: прошёл, не прошёл или не выполнялся.
-- Другие найденные установщики, если они есть: имя `Setup.exe` у всех одинаковое. Назовите полный путь к нужному, старые не удаляйте.
-- **Установка и обновление локально не проверены.**
-- Если сборка в папке git worktree, предупредите, что она может удалиться вместе с ней, и предложите скопировать Setup.
+- The commit and whether there were uncommitted changes.
+- The version and how it was chosen.
+- The full paths to the app folder and Setup, the size and SHA-256 of Setup, and the signature status.
+- The results of the tests and the smoke test: passed, failed or not run.
+- Any other installers found: they all have the same `Setup.exe` name. Give the full path to the right one; do not delete the old ones.
+- **Installation and updating were not checked locally.**
+- If the build is in a git worktree folder, warn that it may be deleted together with the worktree, and offer to copy Setup elsewhere.

@@ -1,94 +1,94 @@
-# Редизайн интерфейса Ticker Launcher в стиле Windows 11
+# Ticker Launcher UI redesign in the Windows 11 style
 
-Дата: 2026-11-27. Статус: черновик на согласование.
+Date: 2026-11-27. Status: draft for approval.
 
-## Зачем
+## Why
 
-Ticker Launcher — программа в трее. Трейдер посреди торговли нажимает горячую клавишу, печатает тикер, жмёт Enter, и связанные окна TWS переключаются на эту акцию.
+Ticker Launcher is a tray app. In the middle of trading, a trader presses a hotkey, types a ticker, presses Enter, and the linked TWS windows switch to that stock.
 
-Владельцу не нравится текущий интерфейс:
+The owner does not like the current UI:
 
-- Выглядит как программа из 2010-х.
-- Настройками тяжело управлять. Всё лежит на одной длинной прокручиваемой странице из пяти карточек: подключение, группа TWS, горячая клавиша, поведение, обновления. Каждый день нужно одно, один раз за всё время — другое, но всё перемешано. Любое изменение надо подтверждать кнопкой «Сохранить».
+- It looks like a program from the 2010s.
+- The settings are hard to manage. Everything is on one long scrolling page of five cards: connection, TWS group, hotkey, behavior, updates. Some settings are needed every day and others only once ever, but they are all mixed together. Every change has to be confirmed with the «Сохранить» (Save) button.
 
-Строку ввода открывают десятки раз за день и в спешке. Скорость и понятность важнее украшений.
+The ticker popup is opened dozens of times a day and in a hurry. Speed and clarity matter more than decoration.
 
-## Цели
+## Goals
 
-1. Оба окна (строка ввода тикера и настройки) выглядят как родные приложения Windows 11: стиль Fluent, фон Mica, шрифт Segoe UI Variable, системные иконки, темы тёмная, светлая и «как в Windows». Ориентир — макет «вариант А», который владелец выбрал.
-2. Настройки разбиты на разделы с меню слева. Ежедневные настройки отделены от разовых.
-3. Изменения в настройках применяются сразу, без кнопки «Сохранить».
-4. Строка ввода показывает больше контекста: название компании и биржу у недавних тикеров, статус соединения с TWS, подсказки по клавишам.
+1. Both windows (the ticker popup and the settings) look like native Windows 11 apps: Fluent style, Mica background, the Segoe UI Variable font, system icons, and dark, light and "same as Windows" themes. The reference is the "option A" mockup that the owner chose.
+2. The settings are split into sections with a menu on the left. Everyday settings are separated from one-time ones.
+3. Settings changes apply immediately, without a «Сохранить» button.
+4. The ticker popup shows more context: the company name and exchange for recent tickers, the TWS connection status, and key hints.
 
-## Не цели
+## Non-goals
 
-- Новые торговые функции. Программа не выставляет и не отменяет заявки и не запрашивает маркет-дату, это не меняется.
-- Переход на .NET 10. Это отдельная задача.
-- Новая иконка приложения или трея, новое меню трея.
-- Другие языки интерфейса. Весь текст остаётся на русском, в том же тоне, что сейчас.
+- New trading features. The app does not place or cancel orders and does not request market data, and this does not change.
+- Moving to .NET 10. This is a separate task.
+- A new app or tray icon, or a new tray menu.
+- Other interface languages. All text stays in Russian, in the same tone as now.
 
-## Анти-цели (провал, даже если всё работает)
+## Anti-goals (a failure even if everything works)
 
-- Строка ввода открывается медленнее, чем сейчас, или требует больше нажатий.
-- Меняется привычный путь работы: горячая клавиша → тикер → Enter, стрелки, Tab, Esc, клик по строке, префикс группы `2 AAPL` / `2:AAPL`.
-- Цвета групп перестают совпадать с цепочками в TWS.
-- Получается «почти Windows»: новые элементы вперемешку со старыми стилями.
-- Контраст текста ниже WCAG AA (4.5:1) в любой из тем.
-- Мгновенное применение настроек дёргает TWS: например, переподключение на каждую цифру, пока человек набирает порт.
+- The ticker popup opens more slowly than now or needs more key presses.
+- The familiar workflow changes: hotkey → ticker → Enter, arrow keys, Tab, Esc, clicking a row, the `2 AAPL` / `2:AAPL` group prefix.
+- The group colors no longer match the chain colors in TWS.
+- The result is "almost Windows": new controls mixed with old styles.
+- Text contrast is below WCAG AA (4.5:1) in any theme.
+- Applying settings immediately disturbs TWS: for example, it reconnects on every digit while a person is typing the port.
 
-## Ограничения
+## Constraints
 
-- **Платформа.** WPF, сейчас `net8.0-windows`. Скоро проект перейдёт на .NET 10 (отдельная задача), и всё должно работать на обеих версиях.
-- **Библиотека.** WPF-UI 4.3.0 (lepoco/wpfui, MIT). Поддерживает net8.0-windows, net9.0-windows и net10.0-windows. Версии 4.2.0 и старше на NuGet помечены как содержащие критические ошибки, их не брать.
-- **Windows 10.** Основная система — Windows 11. На Windows 10 Mica нет: окна должны нормально выглядеть на сплошном фоне.
-- **Поведение строки ввода, которое нужно сохранить** (сейчас оно в `Windows/LauncherWindow.xaml.cs`):
-  - окно поверх всех и не видно в панели задач и в Alt+Tab (`WS_EX_TOOLWINDOW`);
-  - открывается по центру активного монитора с учётом DPI;
-  - закрывается при потере фокуса, но не в первые 200 мс после открытия;
-  - после закрытия возвращает фокус окну, которое было активно до вызова;
-  - автодополнение и выбор из истории через `SuggestionSession`, плашка группы через `TickerParser.PeekGroup`.
-- **Смоук-тест CI.** `TickerLauncher.exe --smoke-test` ищет в журнале строки `tray created`, `popup shown` и `exe icon embedded=True`. `App.RunSmokeUi` открывает строку ввода и окно настроек и проверяет, что оба видны на экране. Это должно продолжать работать.
-- **Тесты интерфейса.** `tests/TickerLauncher.App.Tests/StaStartupTests.cs` снимает скриншоты `popup-dark.png`, `popup-light.png`, `settings-dark.png`, `settings-dark-hover.png`, `settings-light.png`, `settings-light-hover.png` и `tray-icon.png`. Он ищет кнопку «Проверить соединение» и поле `Input` через `FindName`. CI выкладывает скриншоты как артефакт и падает, если файлов нет. Тесты нужно обновить под новый интерфейс, сохранив набор скриншотов: по ним владелец смотрит результат.
-- **Палитра и контраст.** `Core/Theme/UiPalette.cs` и тесты в `CoreLogicTests` проверяют контраст AA для кнопок, текста и плашек групп. Новая палитра проходит через те же тесты.
-- **Применение настроек.** Все изменения идут через `AppHost.Apply`. После исправлений на ветке `fix/review-findings` он возвращает `SettingsApplyResult(Saved, Warning)`: если файл не записался, ничего не меняется. Проверка значений — `SettingsValidator`, хранение — `JsonSettingsStore` (`%AppData%\TickerLauncher\settings.json`).
-- **Порядок работ.** Сначала в `main` вливаются исправления с ветки `fix/review-findings`, редизайн строится поверх них: исправления меняют те же файлы (`AppHost.cs`, `SettingsWindow.xaml.cs`, `App.xaml.cs`). Если к началу работы слияния ещё не было, ветку редизайна ответвляем от `fix/review-findings` и после слияния перебазируем на `main`.
+- **Platform.** WPF, currently `net8.0-windows`. The project will soon move to .NET 10 (a separate task), and everything must work on both versions.
+- **Library.** WPF-UI 4.3.0 (lepoco/wpfui, MIT). It supports net8.0-windows, net9.0-windows and net10.0-windows. Versions 4.2.0 and older are marked on NuGet as having critical bugs; do not use them.
+- **Windows 10.** The main system is Windows 11. Windows 10 has no Mica: the windows must look fine on a solid background.
+- **Ticker popup behavior to preserve** (currently in `Windows/LauncherWindow.xaml.cs`):
+  - the window is always on top and does not appear in the taskbar or in Alt+Tab (`WS_EX_TOOLWINDOW`);
+  - it opens in the center of the active monitor, taking DPI into account;
+  - it closes when it loses focus, but not in the first 200 ms after opening;
+  - after closing, it returns focus to the window that was active before it was called up;
+  - autocomplete and selection from the history through `SuggestionSession`, the group badge through `TickerParser.PeekGroup`.
+- **CI smoke test.** `TickerLauncher.exe --smoke-test` looks for the lines `tray created`, `popup shown` and `exe icon embedded=True` in the log. `App.RunSmokeUi` opens the ticker popup and the settings window and checks that both are visible on screen. This must keep working.
+- **UI tests.** `tests/TickerLauncher.App.Tests/StaStartupTests.cs` takes the screenshots `popup-dark.png`, `popup-light.png`, `settings-dark.png`, `settings-dark-hover.png`, `settings-light.png`, `settings-light-hover.png` and `tray-icon.png`. It looks for the «Проверить соединение» (Check connection) button, and for the `Input` field through `FindName`. CI uploads the screenshots as an artifact and fails if the files are missing. The tests must be updated for the new UI while keeping the same set of screenshots: the owner uses them to review the result.
+- **Palette and contrast.** `Core/Theme/UiPalette.cs` and the tests in `CoreLogicTests` check AA contrast for buttons, text and group badges. The new palette goes through the same tests.
+- **Applying settings.** All changes go through `AppHost.Apply`. After the fixes on the `fix/review-findings` branch, it returns `SettingsApplyResult(Saved, Warning)`: if the file could not be written, nothing changes. Values are validated by `SettingsValidator` and stored by `JsonSettingsStore` (`%AppData%\TickerLauncher\settings.json`).
+- **Order of work.** First the fixes from the `fix/review-findings` branch are merged into `main`, and the redesign is built on top of them: the fixes change the same files (`AppHost.cs`, `SettingsWindow.xaml.cs`, `App.xaml.cs`). If they have not been merged by the time work starts, branch the redesign off `fix/review-findings` and rebase it onto `main` after the merge.
 
-## Подходы
+## Approaches
 
-1. **Библиотека WPF-UI** (выбрана владельцем). Готовые элементы Windows 11: `FluentWindow` с `TitleBar`, `NavigationView`, `Card` / `CardExpander`, `ToggleSwitch`, `NumberBox`, `SymbolIcon`, `ApplicationThemeManager` и `SystemThemeWatcher`.
-   - Плюсы: быстрее всего и ближе всего к макету А.
-   - Минусы: сторонняя зависимость; её стили заменяют `Theme/Controls.xaml` и большую часть `ThemeManager`.
-2. **Встроенная тема Fluent в WPF** (`ThemeMode`).
-   - Плюсы: без сторонних библиотек.
-   - Минусы: нужна .NET 9+; в .NET 10 API всё ещё экспериментальный (WPF0001); нет меню разделов, карточек и переключателя, их пришлось бы рисовать самим.
-3. **Свои стили в текущем XAML.**
-   - Плюсы: без зависимостей, полный контроль.
-   - Минусы: больше всего работы и риск «почти как Windows».
+1. **The WPF-UI library** (chosen by the owner). Ready-made Windows 11 controls: `FluentWindow` with `TitleBar`, `NavigationView`, `Card` / `CardExpander`, `ToggleSwitch`, `NumberBox`, `SymbolIcon`, `ApplicationThemeManager` and `SystemThemeWatcher`.
+   - Pros: the fastest option and the closest to mockup A.
+   - Cons: a third-party dependency; its styles replace `Theme/Controls.xaml` and most of `ThemeManager`.
+2. **The built-in Fluent theme in WPF** (`ThemeMode`).
+   - Pros: no third-party libraries.
+   - Cons: needs .NET 9+; in .NET 10 the API is still experimental (WPF0001); there is no section menu, cards or toggle switch, so we would have to draw them ourselves.
+3. **Custom styles in the current XAML.**
+   - Pros: no dependencies, full control.
+   - Cons: the most work and the risk of "almost like Windows".
 
-Выбран первый: он даёт ровно элементы макета А, проверенные на Windows 11, а второй всё равно сводится к третьему.
+The first one was chosen: it provides exactly the controls in mockup A, proven on Windows 11, and the second one comes down to the third anyway.
 
-## Что решено
+## What has been decided
 
-Владелец выбрал направление «вариант А, как Windows 11» и библиотеку WPF-UI. Всё остальное ниже — мои предложения. Они были на макетах, но владелец утвердил их только вместе с этим документом.
+The owner chose the "option A, like Windows 11" direction and the WPF-UI library. Everything else below is my proposal. It was shown in the mockups, but the owner approved it only together with this document.
 
-### Образец
+### Reference
 
-- **Что есть.** Выбранный макет лежит рядом: [2026-11-27-ui-redesign-mockup-a.html](2026-11-27-ui-redesign-mockup-a.html). На нём строка ввода и раздел «Основное» в тёмной теме.
-- **Чего на макете нет.** Разделы «Подключение», «Обновления», «О программе» и светлая тема собираются из тех же элементов (карточки-строки с иконкой, подписью и элементом управления справа, раскрывающиеся карточки) по описанию ниже.
-- **Как принимать.** Окна выглядят как макет и описание, а где макет молчит — как стандартный Fluent из WPF-UI. Пиксельного совпадения не требуется.
+- **What there is.** The chosen mockup is next to this document: [2026-11-27-ui-redesign-mockup-a.html](2026-11-27-ui-redesign-mockup-a.html). It shows the ticker popup and the «Основное» (General) section in the dark theme.
+- **What the mockup does not show.** The «Подключение» (Connection), «Обновления» (Updates) and «О программе» (About) sections and the light theme are built from the same elements (row cards with an icon, a label and a control on the right; expandable cards) following the description below.
+- **How to accept the result.** The windows look like the mockup and the description, and where the mockup says nothing, like standard WPF-UI Fluent. A pixel-perfect match is not required.
 
-### Цвет акцента — фиксированный
+### Accent color: fixed
 
-- **Цвет.** Акцент не берётся из настроек Windows. Это фиксированный стандартный синий Windows 11: в тёмной теме #60CDFF (как на макете), в светлой #005FB8.
-- **Почему.** Так тесты контраста проверяют ровно те цвета, что видит пользователь, скриншоты CI одинаковы на любой машине, и при этом у большинства людей программа выглядит как система.
-- **Где задаётся.** Цвета акцента и других кистей, которые подменяются поверх WPF-UI, задаются в `UiPalette`. Тесты контраста проверяют их, а `ThemeManager` берёт их оттуда, чтобы проверяемое и показываемое не разъезжались.
+- **Color.** The accent is not taken from the Windows settings. It is the fixed standard Windows 11 blue: #60CDFF in the dark theme (as in the mockup) and #005FB8 in the light theme.
+- **Why.** This way the contrast tests check exactly the colors the user sees, the CI screenshots are the same on any machine, and for most people the app still looks like the system.
+- **Where it is set.** The accent colors and the other brushes that override WPF-UI are set in `UiPalette`. The contrast tests check them and `ThemeManager` takes them from there, so that what is checked and what is shown do not drift apart.
 
-### Контраст
+### Contrast
 
-- **Обычный и вторичный текст** (подсказки, подписи) — не ниже 4.5:1 в обеих темах. Где стандартные кисти WPF-UI слабее (третичный текст в светлой теме около 3.3:1), их подменяем.
-- **Неактивные элементы** (disabled) выглядят как в стандартном Fluent, бледными. WCAG не требует контраста от неактивных элементов. Тесты, которые сейчас требуют 4.5:1 для состояний `*-disabled`, переводятся на это правило.
+- **Primary and secondary text** (hints, labels): at least 4.5:1 in both themes. Where the standard WPF-UI brushes are weaker (tertiary text in the light theme is about 3.3:1), we override them.
+- **Disabled elements** look pale, as in standard Fluent. WCAG does not require contrast for inactive elements. The tests that currently require 4.5:1 for the `*-disabled` states are switched to this rule.
 
-### Строка ввода тикера
+### Ticker popup
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -103,27 +103,27 @@ Ticker Launcher — программа в трее. Трейдер посред�
 └──────────────────────────────────────────────────────────┘
 ```
 
-- **Размер.** Ширина около 600 px вместо нынешних 720. Шрифт поля 22–24 px вместо 36.
-- **Внешний вид.** Окно в стиле поиска Windows 11: скруглённые углы, системная тень, фон Mica или Acrylic, где он есть.
-- **Поле.** Слева иконка поиска, справа плашка группы в цвете группы. Плашка меняется при наборе префикса, как сейчас.
-- **Список.**
-  - Заголовок «Недавние», когда поле пустое, и совпадения из истории, когда что-то набрано.
-  - В строке: тикер, название компании, биржа.
-  - У выделенной строки фон и акцентная полоска слева.
-  - До 8 строк, как сейчас.
-- **Нижняя полоса.**
-  - Слева точка статуса и текст: «TWS подключена · paper», «Подключение к TWS…» или «Нет соединения с TWS».
-  - `paper` — если порт 7497, `live` — если 7496, иначе «порт N».
-  - Справа подсказки по клавишам.
-- **Клавиши и клики** работают ровно как сейчас.
-- **Ошибка** («Акция не найдена в TWS» и другие) — строка под полем в цвете ошибки. Поле получает красную рамку.
-- **Успех.** Короткое подтверждение, через 600 мс окно закрывается, как сейчас.
-- **Название компании и биржа.**
-  - Берутся из ответа TWS при успешном переключении (`ContractDetails.LongName`, `PrimaryExch`) и хранятся в истории.
-  - Формат `history.json` меняется: вместо списка строк — список записей (тикер, название, биржа). Старый формат читается, записи из него показываются без названия.
-  - Пока названия нет, в строке только тикер. Отдельных запросов к TWS ради названий не делаем.
+- **Size.** About 600 px wide instead of the current 720. The field font is 22–24 px instead of 36.
+- **Appearance.** A window in the style of Windows 11 search: rounded corners, a system shadow, and a Mica or Acrylic background where available.
+- **Field.** A search icon on the left and, on the right, the group badge in the group's color. The badge changes while a prefix is typed, as now.
+- **List.**
+  - The «Недавние» (Recent) heading when the field is empty, and matches from the history when something has been typed.
+  - Each row has the ticker, company name and exchange.
+  - The selected row has a background and an accent bar on the left.
+  - Up to 8 rows, as now.
+- **Bottom bar.**
+  - On the left, a status dot and text: «TWS подключена · paper» (TWS connected · paper), «Подключение к TWS…» (Connecting to TWS…) or «Нет соединения с TWS» (No connection to TWS).
+  - `paper` if the port is 7497, `live` if it is 7496, otherwise «порт N» (port N).
+  - Key hints on the right.
+- **Keys and clicks** work exactly as now.
+- **Error** («Акция не найдена в TWS» (Stock not found in TWS) and others): a line below the field in the error color. The field gets a red border.
+- **Success.** A short confirmation; the window closes after 600 ms, as now.
+- **Company name and exchange.**
+  - They are taken from the TWS response on a successful switch (`ContractDetails.LongName`, `PrimaryExch`) and stored in the history.
+  - The `history.json` format changes: a list of entries (ticker, name, exchange) instead of a list of strings. The old format can still be read; its entries are shown without a name.
+  - Until the name is known, the row shows only the ticker. We do not make separate TWS requests just to get names.
 
-### Окно настроек
+### Settings window
 
 ```
 ┌ Ticker Launcher — настройки        (● Подключено · paper 7497)   – ✕ ┐
@@ -136,77 +136,77 @@ Ticker Launcher — программа в трее. Трейдер посред�
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Окно.** `FluentWindow` с Mica и `TitleBar`: заголовок, кнопки свернуть и закрыть.
-  - В заголовке плашка статуса соединения цвета состояния (зелёная, жёлтая, красная), например «Подключено · paper 7497».
-  - Окно меняет размер и имеет минимальный размер.
-- **Меню разделов** (`NavigationView`) слева, четыре раздела.
+- **Window.** A `FluentWindow` with Mica and a `TitleBar`: a title and the minimize and close buttons.
+  - The title bar has a connection status badge in the color of the state (green, yellow, red), for example «Подключено · paper 7497» (Connected · paper 7497).
+  - The window can be resized and has a minimum size.
+- **Section menu** (`NavigationView`) on the left, with four sections.
 
-**Основное**
-- **Группа по умолчанию.** Семь цветных кружков в цветах TWS, у выбранного кольцо, подпись «Куда уходит тикер без цифры». Под ними раскрывающаяся карточка «Сейчас в TWS»: список групп и тикеров в них (то, что сейчас показывает блок «Сейчас в TWS»). Клик по строке выбирает эту группу.
-- **Горячая клавиша.** Сочетание показано клавишами, рядом кнопка «Изменить».
-  - Нажатие кнопки включает запись: «Нажмите сочетание», Esc — отмена.
-  - После записи сочетание сразу регистрируется. Если Windows его не дала, показывается ошибка, а старое сочетание остаётся.
-  - Подсказка: Ctrl+Space часто занят переключением языка.
-- **Тема.** Выпадающий список «Тёмная», «Светлая», «Как в Windows».
-- **Запускать вместе с Windows.** Переключатель.
-- **Помнить тикеров.** Поле с кнопками ± (1–200).
+**«Основное» (General)**
+- **«Группа по умолчанию» (Default group).** Seven circles in the TWS colors, with a ring around the selected one, labeled «Куда уходит тикер без цифры» (Where a ticker without a digit goes). Below them is an expandable card, «Сейчас в TWS» (Now in TWS): a list of the groups and the tickers in them (what the «Сейчас в TWS» block shows now). Clicking a row selects that group.
+- **«Горячая клавиша» (Hotkey).** The combination is shown as keys, with an «Изменить» (Change) button next to it.
+  - Pressing the button starts recording: «Нажмите сочетание» (Press a key combination); Esc cancels.
+  - After recording, the combination is registered immediately. If Windows refuses it, an error is shown and the old combination stays.
+  - Hint: Ctrl+Space is often taken by the input language switch.
+- **«Тема» (Theme).** A drop-down list: «Тёмная» (Dark), «Светлая» (Light), «Как в Windows» (Same as Windows).
+- **«Запускать вместе с Windows» (Start with Windows).** A toggle switch.
+- **«Помнить тикеров» (Tickers to remember).** A field with ± buttons (1–200).
 
-**Подключение**
-- **Карточка статуса.** Состояние, адрес и порт, последняя ошибка понятным текстом (из `LastConnectError` / `LastConnectDetail` через `UserText`). Кнопки «Проверить соединение» (как сейчас: AAPL и список групп, без смены группы) и «Переподключить».
-- **Счёт.** Переключатель «Paper (7497)» / «Live (7496)» / «Другой порт» с полем для номера.
-  - Live — только с предупреждением в карточке: «Сначала проверьте всё на paper». Так рекомендует README.
-- **«Дополнительно»** (раскрывающаяся карточка): адрес и clientId с текущими подсказками.
+**«Подключение» (Connection)**
+- **Status card.** The state, the address and port, and the last error in plain language (from `LastConnectError` / `LastConnectDetail` through `UserText`). The buttons are «Проверить соединение» (Check connection; as now: AAPL and the list of groups, without changing the group) and «Переподключить» (Reconnect).
+- **«Счёт» (Account).** A «Paper (7497)» / «Live (7496)» / «Другой порт» (Other port) selector with a field for the number.
+  - Live only with a warning in the card: «Сначала проверьте всё на paper» (Check everything on paper first). This is what the README recommends.
+- **«Дополнительно» (Advanced)** (an expandable card): the address and clientId with the current hints.
 
-**Обновления**
-- Текущая версия и состояние: «Обновлений нет», «Скачана версия X — перезапустить» с кнопкой, «Токен не задан».
-- Кнопка «Проверить обновления».
-- **Токен GitHub.**
-  - Поле пароля и кнопки «Сохранить токен», «Проверить доступ», «Удалить токен».
-  - Подсказки и описания ошибок — как сейчас (`GitHubFeed.Describe`).
-  - Токен сохраняется только по кнопке, не при потере фокуса.
-- **Канал обновлений** — в раскрывающейся карточке «Дополнительно».
+**«Обновления» (Updates)**
+- The current version and status: «Обновлений нет» (No updates), «Скачана версия X — перезапустить» (Version X downloaded — restart) with a button, «Токен не задан» (Token not set).
+- A «Проверить обновления» (Check for updates) button.
+- **GitHub token.**
+  - A password field and the buttons «Сохранить токен» (Save token), «Проверить доступ» (Check access) and «Удалить токен» (Delete token).
+  - The hints and error descriptions are the same as now (`GitHubFeed.Describe`).
+  - The token is saved only by the button, not when the field loses focus.
+- **«Канал обновлений» (Update channel)** is in the «Дополнительно» (Advanced) expandable card.
 
-**О программе**
-- Версия, строка «Только TWS. Заявки не отправляются».
-- Кнопка «Открыть папку журнала» (`%LOCALAPPDATA%\TickerLauncher\logs`).
-- Ссылка на README в репозитории.
+**«О программе» (About)**
+- The version and the line «Только TWS. Заявки не отправляются» (TWS only. No orders are sent).
+- An «Открыть папку журнала» (Open log folder) button (`%LOCALAPPDATA%\TickerLauncher\logs`).
+- A link to the README in the repository.
 
-### Как применяются настройки
+### How settings are applied
 
-- **Сразу:** кружки групп, переключатели, тема, «помнить тикеров».
-- **Текстовые поля** (порт, адрес, clientId, канал обновлений) — после потери фокуса или по Enter. Пока поле в фокусе, TWS не трогаем.
-- **Неверное значение** подсвечивается, под полем появляется текст ошибки (те же формулировки, что сейчас в `SettingsWindow.TryRead`). В файл оно не попадает, в памяти остаётся прежнее.
-- **Горячая клавиша** — после записи сочетания. **Токен** — по своей кнопке.
-- **Результат** каждого применения:
-  - тихое «Сохранено» внизу окна на пару секунд;
-  - если `SettingsApplyResult.Saved == false` или есть `Warning` — уведомление с текстом.
-- Кнопок «Сохранить» и «Отмена» больше нет.
-- Повторный запуск программы открывает уже открытое окно настроек и не сбрасывает то, что человек в нём меняет (сейчас `OpenSettings` вызывает `LoadFrom` и затирает поля).
+- **Immediately:** the group circles, the toggles, the theme, «Помнить тикеров».
+- **Text fields** (port, address, clientId, update channel): after losing focus or on Enter. While the field has focus, we leave TWS alone.
+- **An invalid value** is highlighted, and error text appears below the field (with the same wording as now in `SettingsWindow.TryRead`). It is not written to the file, and the previous value stays in memory.
+- **Hotkey:** after the combination is recorded. **Token:** by its own button.
+- **The result** of each change:
+  - a quiet «Сохранено» (Saved) at the bottom of the window for a couple of seconds;
+  - if `SettingsApplyResult.Saved == false` or there is a `Warning`, a notification with the text.
+- There are no more «Сохранить» (Save) and «Отмена» (Cancel) buttons.
+- Launching the app again brings up the settings window that is already open and does not reset what the person is changing in it (currently `OpenSettings` calls `LoadFrom` and overwrites the fields).
 
-### Тема
+### Theme
 
-- **Новое значение `theme`: `system`** («Как в Windows»), программа следует за системной темой через `SystemThemeWatcher`.
-  - `SettingsValidator` принимает `dark`, `light` и `system`.
-  - У тех, кто уже настроил программу, остаётся их значение. Для новых установок по умолчанию — `system`.
-- **Цвета групп** остаются как в `UiPalette.GroupFill` и `GroupText`.
-- **Контраст.** Цвета кнопок и текста в `UiPalette` приводятся к новой палитре, тесты контраста остаются.
+- **A new `theme` value, `system`** («Как в Windows»): the app follows the system theme through `SystemThemeWatcher`.
+  - `SettingsValidator` accepts `dark`, `light` and `system`.
+  - People who have already set up the app keep their value. New installations default to `system`.
+- **The group colors** stay as in `UiPalette.GroupFill` and `GroupText`.
+- **Contrast.** The button and text colors in `UiPalette` are brought in line with the new palette; the contrast tests stay.
 
-## Что остаётся исполнителю
+## What is left to the implementer
 
-- Точные размеры, отступы и анимации. Следовать умолчаниям WPF-UI и Fluent, сверяясь с макетом.
-- **Как сделать строку ввода:** `FluentWindow` или обычное окно с фоном Mica/Acrylic. Условие — сохранить всё поведение из «Ограничений» и не замедлить открытие. Если Mica на всплывающем окне ведёт себя плохо (мерцание, задержка), можно сплошной фон.
-- **Иконки** — из `SymbolRegular` в WPF-UI.
-- **Структура кода.** Можно оставить code-behind, переходить на MVVM не обязательно.
-- Как именно переделать `ThemeManager`: целиком на `ApplicationThemeManager` или оставить тонкую обёртку.
-- Как обновить скриншот-тесты: какие элементы искать и что считать hover-состоянием.
-- Меню трея (WinForms `ContextMenuStrip`) не трогаем.
+- Exact sizes, margins and animations. Follow the WPF-UI and Fluent defaults and compare with the mockup.
+- **How to build the ticker popup:** a `FluentWindow` or a regular window with a Mica/Acrylic background. The condition is to preserve all the behavior from "Constraints" and not to slow down opening. If Mica behaves badly on a popup window (flicker, delay), a solid background is fine.
+- **Icons:** from `SymbolRegular` in WPF-UI.
+- **Code structure.** Code-behind can stay; moving to MVVM is not required.
+- How exactly to rework `ThemeManager`: move it entirely to `ApplicationThemeManager` or keep a thin wrapper.
+- How to update the screenshot tests: which elements to look for and what counts as the hover state.
+- Leave the tray menu (the WinForms `ContextMenuStrip`) alone.
 
-## Как проверить
+## How to verify
 
-- Сборка и все тесты зелёные, включая контраст и скриншоты.
-- `--smoke-test` проходит, в журнале есть `tray created`, `popup shown`, `exe icon embedded=True`.
-- Скриншоты обеих тем показывают окна как в макете А.
-- Вручную на paper:
-  - горячая клавиша → тикер → Enter переключает группу, фокус возвращается;
-  - смена порта в настройках переподключает один раз, после ухода из поля;
-  - тема «Как в Windows» следует за сменой темы Windows без перезапуска.
+- The build succeeds and all tests are green, including contrast and screenshots.
+- `--smoke-test` passes, and the log contains `tray created`, `popup shown`, `exe icon embedded=True`.
+- The screenshots of both themes show the windows as in mockup A.
+- Manually, on paper:
+  - hotkey → ticker → Enter switches the group, and focus returns;
+  - changing the port in the settings reconnects once, after leaving the field;
+  - the «Как в Windows» theme follows a Windows theme change without a restart.
