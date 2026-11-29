@@ -17,6 +17,8 @@ public sealed class AppHost
 
     private readonly GlobalHotkey _hotkey;
     private string _updateNote;
+    private bool _noteIsUpToDate;
+    private int _updateChecks;
 
     public AppHost(AppSettings settings, JsonSettingsStore store, TickerHistory history, RollingFileLog log, TwConnection connection, GlobalHotkey hotkey)
     {
@@ -48,13 +50,20 @@ public sealed class AppHost
     public event Action<AppSettings>? SettingsChanged;
 
     /// <summary>
-    /// The update line of the «Обновления» section: «Скачана версия X — перезапустить», what the last check
-    /// reported, «Обновления ещё не проверялись» or the no-token hint. App keeps it current, on the UI thread.
+    /// The update line of the «Обновления» section: «Проверяю обновления…» during a check
+    /// the user asked for, «Скачана версия X — перезапустить», what the last check reported,
+    /// «Обновления ещё не проверялись» or the no-token hint. App keeps it current, on the UI thread.
     /// </summary>
     public string UpdateState { get; private set; }
 
     /// <summary>The version downloaded and waiting for a restart, or null.</summary>
     public string? DownloadedUpdate { get; private set; }
+
+    /// <summary>True while a check the user asked for runs, including the download of what it found.</summary>
+    public bool IsCheckingForUpdates => _updateChecks > 0;
+
+    /// <summary>True while <see cref="UpdateState"/> says that this version is the latest.</summary>
+    public bool IsUpToDate => !IsCheckingForUpdates && DownloadedUpdate == null && _noteIsUpToDate;
 
     /// <summary>Raised on the UI thread after <see cref="UpdateState"/> changes.</summary>
     public event Action? UpdateStateChanged;
@@ -74,8 +83,9 @@ public sealed class AppHost
 
     public void RequestRestartForUpdate() => RestartForUpdateRequested?.Invoke();
 
-    // The line shows a downloaded update while there is one: it installs on the next start whatever
-    // comes after it. Otherwise it shows what the last check reported, or that none ran yet.
+    // During a check the user asked for the line says so. Otherwise it shows a downloaded update while
+    // there is one: it installs on the next start whatever comes after it. With neither, it shows
+    // what the last check reported, or that none ran yet.
 
     internal void ShowUpdateDownloaded(string version)
     {
@@ -90,10 +100,30 @@ public sealed class AppHost
         RefreshUpdateState();
     }
 
+    /// <summary>
+    /// Shows a check the user asked for until it ends, however it ends. The tray can start another
+    /// one meanwhile, so the line waits for the last. Call on the UI thread.
+    /// </summary>
+    internal async Task ShowUpdateCheckAsync(Task check)
+    {
+        _updateChecks++;
+        try
+        {
+            RefreshUpdateState();
+            await check;
+        }
+        finally
+        {
+            _updateChecks--;
+            RefreshUpdateState();
+        }
+    }
+
     /// <summary>What a check reported.</summary>
-    internal void ShowUpdateNote(string note)
+    internal void ShowUpdateNote(string note, bool upToDate = false)
     {
         _updateNote = note;
+        _noteIsUpToDate = upToDate;
         RefreshUpdateState();
     }
 
@@ -103,7 +133,9 @@ public sealed class AppHost
 
     private void RefreshUpdateState()
     {
-        UpdateState = DownloadedUpdate == null ? _updateNote : $"Скачана версия {DownloadedUpdate} — перезапустить";
+        UpdateState = IsCheckingForUpdates ? "Проверяю обновления…"
+            : DownloadedUpdate == null ? _updateNote
+            : $"Скачана версия {DownloadedUpdate} — перезапустить";
         UpdateStateChanged?.Invoke();
     }
 

@@ -953,6 +953,74 @@ public class SettingsWindowTests
     });
 
     [Fact]
+    public void Updates_section_shows_a_running_check_and_then_that_the_version_is_the_latest() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        var check = new TaskCompletionSource();
+        host.UpdateCheckRequested += () => _ = host.ShowUpdateCheckAsync(check.Task);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.ShowPage(SettingsPage.Updates);
+            var section = (FrameworkElement)WaitForSection(window, SettingsPage.Updates);
+            var button = Button(section, "Проверить обновления");
+            var ring = Assert.IsType<ProgressRing>(section.FindName("CheckRing"));
+            var mark = Assert.IsType<SymbolIcon>(section.FindName("UpToDateIcon"));
+            Assert.False(ring.IsVisible, "the ring is there without a check");
+            Assert.False(mark.IsVisible, "the mark is there before a check");
+
+            Click(button);
+            Pump();
+            Assert.True(ring.IsVisible, "no ring during the check");
+            Assert.True(ring.IsIndeterminate, "the ring is blank: it does not turn");
+            Assert.False(button.IsEnabled, "the button can start a second check");
+            Assert.True(StaStartupTests.FindTextOrNull(section, "Проверяю обновления…")?.IsVisible, "no text about the check");
+
+            // The note usually comes before the end of the check, but either order is possible.
+            host.ShowUpdateNote("Обновлений нет. Установлена последняя версия 1.0.0", upToDate: true);
+            Assert.False(mark.IsVisible, "the mark is there while the check still runs");
+            check.SetResult();
+            WaitUntil(() => !host.IsCheckingForUpdates, TimeSpan.FromSeconds(5), "the check to end");
+            Pump();
+            Assert.False(ring.IsVisible, "the ring stayed after the check");
+            Assert.False(ring.IsIndeterminate, "the hidden ring still turns");
+            Assert.True(button.IsEnabled, "the button stayed disabled");
+            Assert.True(mark.IsVisible, "no mark for the latest version");
+            Assert.True(StaStartupTests.FindTextOrNull(section, "Обновлений нет. Установлена последняя версия 1.0.0")?.IsVisible, "no text about the latest version");
+
+            host.ShowUpdateNote("Не удалось проверить обновления.");
+            Pump();
+            Assert.False(mark.IsVisible, "the mark stayed after a failed check");
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public void Updates_section_opened_during_a_check_shows_it() => OnWpf(dir =>
+    {
+        var host = NewHost(dir);
+        _ = host.ShowUpdateCheckAsync(new TaskCompletionSource().Task);
+        var window = new SettingsWindow(host);
+        try
+        {
+            window.Show();
+            window.ShowPage(SettingsPage.Updates);
+            var section = (FrameworkElement)WaitForSection(window, SettingsPage.Updates);
+
+            Assert.True(Assert.IsType<ProgressRing>(section.FindName("CheckRing")).IsVisible, "no ring for the running check");
+            Assert.False(Button(section, "Проверить обновления").IsEnabled, "the button can start a second check");
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    [Fact]
     public void About_section_shows_the_version_the_log_folder_and_the_readme_link() => OnWpf(dir =>
     {
         var window = new SettingsWindow(NewHost(dir));

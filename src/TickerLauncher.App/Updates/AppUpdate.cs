@@ -10,7 +10,8 @@ namespace TickerLauncher.App.Updates;
 /// <summary>What a check found when nothing new was downloaded.</summary>
 /// <param name="UserInitiated">True when the user asked for the check (App shows a balloon).</param>
 /// <param name="Source">The <see cref="AppUpdate.Source"/> the check ran on; a later change makes the note stale.</param>
-public sealed record UpdateNote(string Text, bool UserInitiated, int Source);
+/// <param name="UpToDate">True when the feed answered and has nothing newer than this version.</param>
+public sealed record UpdateNote(string Text, bool UserInitiated, int Source, bool UpToDate = false);
 
 /// <summary>
 /// Background update checks. Downloads stay off the UI thread and never touch
@@ -244,7 +245,7 @@ public sealed class AppUpdate : IDisposable
                 if (found == null)
                 {
                     _log.Info("update none");
-                    Report(source, "Обновлений нет. Версия " + AppVersion.Display, userInitiated);
+                    Report(source, "Обновлений нет. Установлена последняя версия " + AppVersion.Display, userInitiated, upToDate: true);
                 }
                 else
                 {
@@ -261,6 +262,12 @@ public sealed class AppUpdate : IDisposable
             // A check the user asked for answers even when the package it found is already on offer.
             if (!RefreshPending(client) && userInitiated && found != null && found == PendingVersion)
                 Ready?.Invoke(found);
+            // Found, but there is nothing to install: an earlier «Установлена последняя версия» must not stay.
+            if (found != null && PendingVersion == null)
+            {
+                _log.Error("update " + found + " is not on disk after the download");
+                Report(source, "Не удалось подготовить обновление.", userInitiated);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -307,7 +314,7 @@ public sealed class AppUpdate : IDisposable
     }
 
     /// <summary>Raises <see cref="Note"/> unless the feed or token changed while the check ran: its result was about those.</summary>
-    private void Report(int source, string message, bool userInitiated)
+    private void Report(int source, string message, bool userInitiated, bool upToDate = false)
     {
         lock (_sync)
         {
@@ -315,7 +322,7 @@ public sealed class AppUpdate : IDisposable
                 return;
         }
 
-        Note?.Invoke(new UpdateNote(message, userInitiated, source));
+        Note?.Invoke(new UpdateNote(message, userInitiated, source, upToDate));
     }
 
     private void ReplaceClient()

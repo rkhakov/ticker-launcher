@@ -473,7 +473,7 @@ public partial class App : System.Windows.Application
         // A restart still installs the downloaded package, whatever the feed has now.
         if (note.UserInitiated)
             _tray?.Balloon(_pendingUpdate != null ? UpdateFeed.RestartPrompt(_pendingUpdate) : note.Text, info: true);
-        _host?.ShowUpdateNote(note.Text);
+        _host?.ShowUpdateNote(note.Text, note.UpToDate);
     }
 
     private void ConfigureUpdates(AppSettings saved)
@@ -514,9 +514,9 @@ public partial class App : System.Windows.Application
 
     private void CheckUpdates()
     {
-        if (_updates == null)
+        if (_updates == null || _host == null)
             return;
-        _ = _updates.CheckNowAsync();
+        _ = _host.ShowUpdateCheckAsync(_updates.CheckNowAsync());
     }
 
     private void Reconnect()
