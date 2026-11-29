@@ -2,69 +2,78 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Что это
+## What this is
 
-Программа в трее Windows (.NET 10, WPF с WPF-UI 4.3.0 + WinForms). Пользователь вводит тикер, и окна TWS (Interactive Brokers), сцепленные в Display Group, переключаются на эту акцию через официальный TWS API. Заявки программа не выставляет, работает с TWS в режиме Read-Only API. Тексты для пользователя (сообщения, окна, `UserText`) на русском, новые тоже пишутся по-русски.
+A Windows tray app (.NET 10, WPF with WPF-UI 4.3.0 + WinForms). The user types a ticker, and the TWS (Interactive Brokers) windows linked in a Display Group switch to that stock through the official TWS API. The app places no orders and works with TWS in Read-Only API mode.
 
-## Команды
+## Language
 
-Нужны Windows и .NET 10 SDK. Порядок действий описан в скиллах проекта:
+- Always write documentation (`README.md`, `CLAUDE.md`, everything in `docs`), skills and code comments in English, even when the conversation is in another language.
+- User-facing text (messages, windows, `UserText`) is in Russian; write new text in Russian too. Docs and comments may quote it as is.
 
-- тесты и скриншоты окон: `running-tests` (`.claude/skills/running-tests/SKILL.md`);
-- приложение, установщик, версия и смоук-тест: `building-installer` (`.claude/skills/building-installer/SKILL.md`).
+## Pull requests
 
-На рабочем компьютере не запускайте `.github/scripts/velopack.ps1` и шаг смоук-теста из `ci.yml`: они закрывают программу и удаляют журнал, а скрипт ещё ставит и удаляет копии с `packId` установленной программы.
+Write the PR title and description in English. The description is a brief summary of what changed, with no long text.
 
-- Линтера и форматтера нет. Тесты Core и Ib не используют WPF и идут и на Linux; App собирается и тестируется только на Windows. Тесты Core, которым нужны блокировка файлов или права доступа Windows, помечены `[WindowsFact]` и на других системах пропускаются. Тесты App, которые трогают `System.Windows.Application`, выполняются через `WpfThread.Run`: это один общий STA-поток, потому что `Application` в процессе одно и привязано к потоку.
-- Дизайн и план редизайна окон лежат в `docs/superpowers/specs` и `docs/superpowers/plans`.
-- Иконку рисует код: `dotnet run tools\make-icon.cs` пересобирает `assets\app.ico` и `assets\icon-1024.png`, а `dotnet run tools\make-icon.cs -- <папка>` ещё кладёт туда `preview.png` со всеми размерами и точкой статуса трея. Сами файлы иконки руками не правятся. Размеры до 48 px выровнены по пикселям, а до 32 px включительно рисуются упрощённо, без лупы.
+## Commands
 
-## Архитектура
+You need Windows and the .NET 10 SDK. The project skills describe the steps:
 
-Зависимости идут в одну сторону: `App → Ib → IBApi`, `App → Core`, `Ib → Core`.
+- tests and window screenshots: `running-tests` (`.claude/skills/running-tests/SKILL.md`);
+- the app, the installer, the version and the smoke test: `building-installer` (`.claude/skills/building-installer/SKILL.md`).
 
-- **TickerLauncher.Core** — логика без UI и без IB. Разбор строки (`TickerParser`: `2 AAPL` / `2:AAPL` выбирают группу 1–7, `BRK.B` превращается в `BRK B`). Выбор контракта (`StockContractSelector`: только STK/USD, приоритет NASDAQ → NYSE → ARCA → …, затем меньший conId). Строка группы `conId@SMART`. Настройки (`JsonSettingsStore` + `SettingsValidator.Normalize`). Проверка полей окна настроек и тексты ошибок (`SettingsFields`), тексты состояния соединения (`ConnectionText`). История (`TickerHistory` хранит `HistoryEntry`: тикер, название компании, биржа; старый `history.json` со списком строк тоже читается). Горячие клавиши, журнал, правила канала обновлений, палитра `UiPalette`.
-- **IBApi** — собирает вендоренный официальный C#-клиент TWS из `third_party/twsapi/client` (10.50.02, GPL). Эти исходники не правятся; тест сверяет версию API и сигнатуры `updateDisplayGroup` / `reqContractDetails`.
-- **TickerLauncher.Ib** — `TwConnection`. Цикл переподключения (`RunAsync` + `ReconnectBackoff`) на каждое соединение создаёт `LiveLink : DefaultEWrapper` с `EClientSocket`, `EReader` и потоком-насосом `TickerLauncher.TwsPump`. Запросы — `TaskCompletionSource` по reqId. Запуск тикера: разбор → ожидание соединения → `reqContractDetails` (STK/SMART/USD) → выбор → `subscribeToGroupEvents` (один раз на группу) → `updateDisplayGroup`. Ответа об успехе у API нет, поэтому подтверждением считается следующий `displayGroupUpdated` с нужным conId. Запуски идут по одному (`SemaphoreSlim` в `TwConnection.LaunchAsync`): у группы один reqId подписки, и наложившиеся запуски забирали бы чужое подтверждение. Новый запуск из строки тикера отменяет ещё не дошедший до TWS прежний, поэтому в TWS остаётся тикер, введённый последним; уже отправленный дожидается своего подтверждения. Результат запуска несёт название компании и основную биржу, они попадают в историю.
-- **TickerLauncher.App** — свой `Main` в `App.xaml.cs`: первым вызывается `VelopackApp.Build().Run()`. Одна копия: именованный мьютекс плюс событие, вторая копия просит первую открыть настройки. Трей — WinForms `NotifyIcon` (`TrayController`). Горячая клавиша — скрытое `HwndSource` + `RegisterHotKey`. `AppHost` держит общее состояние, применяет настройки и хранит строку состояния обновлений (`UpdateState`). `AppUpdate` — Velopack `GithubSource` за интерфейсом `IUpdateClient` (тесты подставляют свой); токен хранится зашифрованным DPAPI (`TokenVault`). Velopack ставит скачанный пакет при следующем запуске, какими бы ни стали канал и токен, поэтому их смена скачанное обновление не отменяет. Что предлагается к перезапуску, берётся у Velopack (`UpdatePendingRestart`) после каждой проверки: его загрузка удаляет другие пакеты, даже когда сама не удалась.
+On a work computer, do not run `.github/scripts/velopack.ps1` or the smoke test step from `ci.yml`: they close the app and delete its log, and the script also installs and removes copies with the same `packId` as the installed app.
 
-### Окно настроек
+- There is no linter or formatter. The Core and Ib tests do not use WPF and also run on Linux; App builds and is tested only on Windows. Core tests that need Windows file locking or permissions are marked `[WindowsFact]` and are skipped on other systems. App tests that touch `System.Windows.Application` run through `WpfThread.Run`: this is one shared STA thread, because a process has only one `Application` and it is tied to its thread.
+- The design and plan of the window redesign are in `docs/superpowers/specs` and `docs/superpowers/plans`.
+- The icon is drawn by code: `dotnet run tools\make-icon.cs` rebuilds `assets\app.ico` and `assets\icon-1024.png`, and `dotnet run tools\make-icon.cs -- <folder>` also puts a `preview.png` there with all sizes and the tray status dot. Do not edit the icon files by hand. Sizes up to 48 px are pixel-aligned, and sizes up to and including 32 px are drawn simplified, without the magnifying glass.
 
-`SettingsWindow` (`ui:FluentWindow`) с четырьмя разделами из `Windows/Settings`: `GeneralPage`, `ConnectionPage`, `UpdatesPage`, `AboutPage`. Каждый раздел — `UserControl` с интерфейсом `ISettingsPage`. Кнопки «Сохранить» нет. Каждое изменение идёт через `AppHost.Update(change)` → `Apply`. `Apply` сохраняет файл и повторяет только те шаги, чьё значение изменилось (тема, автозапуск, горячая клавиша, размер истории). Если файл не записался, ничего не меняется и `SettingsApplyResult.Saved` равно false; сбой отдельного шага становится предупреждением. `ChangeHotkey` сначала регистрирует сочетание и только потом сохраняет его. Текстовые поля применяются по Enter, при переходе фокуса внутри окна (`FieldFocus.MovedWithinWindow`) и при закрытии окна (`CommitPendingEdits`). Уход в TWS или Alt+Tab недописанное значение не применяет. Токен сохраняется только кнопкой «Сохранить токен».
+## Architecture
 
-### Тема
+Dependencies go one way: `App → Ib → IBApi`, `App → Core`, `Ib → Core`.
 
-WPF-UI подключается в `App.xaml` (`ThemesDictionary` + `ControlsDictionary`). `ThemeManager.Apply` (App) понимает `dark`, `light` и `system` (по умолчанию). `system` следует за Windows через одну подписку на `SystemEvents.UserPreferenceChanged` и меняет словари, только когда Windows переключилась между светлой и тёмной темой. `ApplicationThemeManager.GetSystemTheme()` отдаёт кэш WPF-UI, который обновляет только его `Apply`, поэтому `ThemeManager.SystemIsDark` сначала обновляет кэш. `SystemThemeWatcher` не используется: он работает на одно окно и перебивает явный выбор темы и акцент. Акцент постоянный (`UiPalette.Accent`) и от акцента Windows не зависит: `ThemeManager` закрепляет его до смены словаря темы. Свои цвета окна берут из ресурсов `App*` и `Group1`…`Group7`, которые `ThemeManager` заполняет из `UiPalette`.
+- **TickerLauncher.Core** — logic without UI or IB. Input parsing (`TickerParser`: `2 AAPL` / `2:AAPL` select group 1–7, `BRK.B` becomes `BRK B`). Contract selection (`StockContractSelector`: only STK/USD, priority NASDAQ → NYSE → ARCA → …, then the lower conId). The group string `conId@SMART`. Settings (`JsonSettingsStore` + `SettingsValidator.Normalize`). Validation of the settings window fields and the error texts (`SettingsFields`), connection status texts (`ConnectionText`). History (`TickerHistory` stores `HistoryEntry`: ticker, company name, exchange; the old `history.json` with a list of strings can still be read). Hotkeys, the log, the update channel rules, the `UiPalette` palette.
+- **IBApi** — builds the vendored official C# TWS client from `third_party/twsapi/client` (10.50.02, GPL). Do not edit these sources; a test checks the API version and the signatures of `updateDisplayGroup` / `reqContractDetails`.
+- **TickerLauncher.Ib** — `TwConnection`. For each connection, the reconnect loop (`RunAsync` + `ReconnectBackoff`) creates a `LiveLink : DefaultEWrapper` with an `EClientSocket`, an `EReader` and a `TickerLauncher.TwsPump` pump thread. Requests are `TaskCompletionSource`s keyed by reqId. Launching a ticker: parse → wait for the connection → `reqContractDetails` (STK/SMART/USD) → select → `subscribeToGroupEvents` (once per group) → `updateDisplayGroup`. The API sends no success response, so the next `displayGroupUpdated` with the right conId counts as confirmation. Launches run one at a time (`SemaphoreSlim` in `TwConnection.LaunchAsync`): a group has a single subscription reqId, so overlapping launches would take each other's confirmation. A new launch from the ticker popup cancels the previous one if it has not reached TWS yet, so TWS ends up with the last ticker entered; a launch that has already been sent waits for its own confirmation. The launch result carries the company name and the primary exchange, which go into the history.
+- **TickerLauncher.App** — its own `Main` in `App.xaml.cs`: `VelopackApp.Build().Run()` is called first. Single instance: a named mutex plus an event; a second instance asks the first one to open the settings. The tray is a WinForms `NotifyIcon` (`TrayController`). The hotkey is a hidden `HwndSource` + `RegisterHotKey`. `AppHost` holds the shared state, applies settings and stores the update status line (`UpdateState`). `AppUpdate` is a Velopack `GithubSource` behind the `IUpdateClient` interface (tests substitute their own); the token is stored encrypted with DPAPI (`TokenVault`). Velopack installs a downloaded package on the next start whatever the channel and token are by then, so changing them does not cancel a downloaded update. The version offered for restart is taken from Velopack (`UpdatePendingRestart`) after every check: its download deletes other packages even when the download itself fails.
 
-### Потоки
+### Settings window
 
-Колбэки TWS приходят в потоке-насосе. События `TwConnection` (`StateChanged`, `DisplayGroupsChanged`, `ApiTrace`) вызываются в фоновых потоках, подписчики в UI переходят в UI-поток через `Dispatcher.BeginInvoke`. Необработанное исключение в насосе завершает процесс (`EReader.processMsgs` своих обработчиков не имеет), поэтому код, вызываемый оттуда, включая `RollingFileLog`, не должен бросать исключений. Исключение из колбэка ловит `TwConnection.Drain`: оно уходит в журнал ошибкой (`ApiError`), а насос будится ещё раз, чтобы сообщения, стоящие в очереди за ним, не ждали следующего от TWS. Общие коллекции `LiveLink` (например, подписки на группы) читаются и пишутся под блокировкой.
+`SettingsWindow` (`ui:FluentWindow`) has four sections from `Windows/Settings`: `GeneralPage`, `ConnectionPage`, `UpdatesPage`, `AboutPage`. Each section is a `UserControl` that implements `ISettingsPage`. There is no «Сохранить» (Save) button. Every change goes through `AppHost.Update(change)` → `Apply`. `Apply` saves the file and repeats only the steps whose value changed (theme, autostart, hotkey, history size). If the file could not be written, nothing changes and `SettingsApplyResult.Saved` is false; a failure of a single step becomes a warning. `ChangeHotkey` registers the key combination first and only then saves it. Text fields are applied on Enter, when focus moves within the window (`FieldFocus.MovedWithinWindow`) and when the window closes (`CommitPendingEdits`). Switching to TWS or pressing Alt+Tab does not apply an unfinished value. The token is saved only by the «Сохранить токен» (Save token) button.
 
-### Инварианты, которые проверяют тесты
+### Theme
 
-- Ни заявок, ни маркет-даты: `Application_sources_do_not_place_orders` падает, если в `src` есть `placeOrder(`, `reqGlobalCancel(`, `exerciseOptions(` или `reqMktData(`. Фейковый сервер падает, если по сокету уйдёт placeOrder.
-- Открываются только акции США (STK, USD); опционы, варранты и прочее отбрасываются.
-- Токен обновлений не пишется в журнал (`UpdateFeed.Redact`) и не хранится открытым текстом. Канал обновлений — только https без логина в адресе или папка на локальном диске (на Windows только вид `X:\…` на диске этого компьютера; сетевые пути и подключённые сетевые диски не принимаются, `file://` превращается в путь): Velopack ставит пакеты без проверки подписи.
-- Пары цветов в `UiPalette` (кнопки, текст на поверхностях, плашки групп) проверяются на контраст WCAG AA (4.5:1), неактивные состояния исключены. Тест видит только `UiPalette`, поэтому цвет, заданный прямо в XAML, он не проверит.
+WPF-UI is wired up in `App.xaml` (`ThemesDictionary` + `ControlsDictionary`). `ThemeManager.Apply` (App) understands `dark`, `light` and `system` (the default). `system` follows Windows through a single `SystemEvents.UserPreferenceChanged` subscription and changes the dictionaries only when Windows has switched between the light and dark themes. `ApplicationThemeManager.GetSystemTheme()` returns the WPF-UI cache, which only its own `Apply` updates, so `ThemeManager.SystemIsDark` refreshes the cache first. `SystemThemeWatcher` is not used: it works per window and overrides the explicit theme choice and the accent. The accent is fixed (`UiPalette.Accent`) and does not depend on the Windows accent: `ThemeManager` pins it before changing the theme dictionary. The windows take their custom colors from the `App*` and `Group1`…`Group7` resources, which `ThemeManager` fills from `UiPalette`.
 
-### Тесты TWS
+### Threads
 
-`tests/TickerLauncher.Ib.Tests/FakeTwsServer.cs` — фейковый TWS в процессе теста, говорит настоящим протоколом (версия сервера `Constants.MaxVersion`) и записывает запросы, подписки и обновления групп. Тесты соединения используют его и короткие таймауты из `ConnectionTests.Connection(port)`.
+TWS callbacks arrive on the pump thread. The `TwConnection` events (`StateChanged`, `DisplayGroupsChanged`, `ApiTrace`) are raised on background threads; UI subscribers switch to the UI thread with `Dispatcher.BeginInvoke`. An unhandled exception in the pump ends the process (`EReader.processMsgs` has no handlers of its own), so code called from there, including `RollingFileLog`, must not throw. `TwConnection.Drain` catches an exception from a callback: it is logged as an error (`ApiError`), and the pump is woken once more so that the messages queued behind it do not wait for the next one from TWS. Shared `LiveLink` collections (for example, group subscriptions) are read and written under a lock.
 
-## Окружение во время работы
+### Invariants checked by tests
 
-- Настройки и история: `%AppData%\TickerLauncher\settings.json`, `history.json`.
-- Журнал: `%LOCALAPPDATA%\TickerLauncher\logs\ticker-launcher.log`. Туда пишется каждый шаг запуска и любое исключение.
-- Установленная копия: `%LocalAppData%\TickerLauncherApp`.
-- Порты TWS по умолчанию: 7497 (paper) и 7496 (live), clientId 77.
+- No orders and no market data: `Application_sources_do_not_place_orders` fails if `src` contains `placeOrder(`, `reqGlobalCancel(`, `exerciseOptions(` or `reqMktData(`. The fake server fails if a placeOrder is sent over the socket.
+- Only US stocks (STK, USD) can be opened; options, warrants and everything else are rejected.
+- The update token is not written to the log (`UpdateFeed.Redact`) and is not stored in plain text. The update channel is either https with no login in the address, or a folder on a local disk (on Windows, only of the form `X:\…` on a disk of this computer; network paths and mapped network drives are not accepted, and `file://` is converted to a path): Velopack installs packages without checking their signature.
+- The color pairs in `UiPalette` (buttons, text on surfaces, group badges) are checked for WCAG AA contrast (4.5:1); disabled states are excluded. The test sees only `UiPalette`, so it does not check a color set directly in XAML.
+
+### TWS tests
+
+`tests/TickerLauncher.Ib.Tests/FakeTwsServer.cs` is a fake in-process TWS. It speaks the real protocol (server version `Constants.MaxVersion`) and records requests, subscriptions and group updates. The connection tests use it together with the short timeouts from `ConnectionTests.Connection(port)`.
+
+## Runtime environment
+
+- Settings and history: `%AppData%\TickerLauncher\settings.json`, `history.json`.
+- Log: `%LOCALAPPDATA%\TickerLauncher\logs\ticker-launcher.log`. Every launch step and every exception is written there.
+- Installed copy: `%LocalAppData%\TickerLauncherApp`.
+- Default TWS ports: 7497 (paper) and 7496 (live), clientId 77.
 
 ## CI
 
-- На коммиты в `main` и PR запускаются только тесты (задание `test`). CI падает, если тесты не сохранили скриншоты. Ошибка выкладки скриншотов, например из-за квоты, его не роняет.
-- Задание `package` собирает установщик и проверяет установку и обновление (`velopack.ps1`). Оно идёт после тестов по тегу `v*` или вручную через Run workflow. Перед релизом, если менялись упаковка, запуск или обновление, запустите его вручную. Подпись включается, только если заданы секреты Azure.
-- Тег `v*` публикует релиз в этом же приватном репозитории. Версии ручных сборок: `1.0.0-ci.<номер запуска>`. Артефакты хранятся 7 дней.
+- Commits to `main` and PRs run only the tests (the `test` job). CI fails if the tests did not save the screenshots. A screenshot upload error, for example because of a quota, does not fail it.
+- The `package` job builds the installer and checks installation and updating (`velopack.ps1`). It runs after the tests on a `v*` tag or manually through Run workflow. Run it manually before a release if packaging, startup or updating has changed. Signing is enabled only if the Azure secrets are set.
+- A `v*` tag publishes a release in this same private repository. Manual build versions are `1.0.0-ci.<run number>`. Artifacts are kept for 7 days.
 
-## Документация TWS API
+## TWS API documentation
 
-- [TWS API](https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/), [Display groups](https://interactivebrokers.github.io/tws-api/display_groups.html), [формат `updateDisplayGroup`](https://www.interactivebrokers.com/docs/tws-api/doc/tws-ui-display-groups/update-display-group.md).
-- Коды: 502 — порт закрыт или API выключен, 326 — clientId занят, 200 — нет такого контракта. Сообщения ферм маркет-даты (2104, 2106 и похожие) ошибкой не считаются.
+- [TWS API](https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/), [Display groups](https://interactivebrokers.github.io/tws-api/display_groups.html), [`updateDisplayGroup` format](https://www.interactivebrokers.com/docs/tws-api/doc/tws-ui-display-groups/update-display-group.md).
+- Codes: 502 — the port is closed or the API is disabled, 326 — the clientId is in use, 200 — no such contract. Market data farm messages (2104, 2106 and similar) are not treated as errors.

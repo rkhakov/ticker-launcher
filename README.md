@@ -1,104 +1,106 @@
 # Ticker Launcher
 
-Программа в трее Windows: вводите тикер, и окна TWS из выбранной группы переключаются на эту акцию. Работает через официальный TWS API. Нажатия клавиш не эмулирует, другие программы не трогает, заявки не выставляет и не отменяет. В TWS можно оставить режим Read-Only API.
+A Windows tray app: type a ticker, and the TWS windows in the selected group switch to that stock. It works through the official TWS API. It does not emulate key presses, does not touch other programs, and does not place or cancel orders. You can leave TWS in Read-Only API mode.
 
-## Установка
+The app's interface is in Russian. This document quotes its labels as they appear on screen, with a translation in parentheses.
 
-1. Скачайте `TickerLauncherApp-win-Setup.exe` из последнего [релиза](https://github.com/rkhakov/ticker-launcher/releases/latest). Репозиторий приватный, нужен вход в GitHub.
-2. Запустите Setup. Права администратора и .NET не нужны. В меню Пуск появится **Ticker Launcher**.
+## Installation
 
-Новую версию ставьте поверх старой: настройки, история и журнал сохранятся. Установленная версия указана в настройках, в разделе «О программе». Если её номер такой же, как у Setup, он предложит Repair, а не обновление.
+1. Download `TickerLauncherApp-win-Setup.exe` from the latest [release](https://github.com/rkhakov/ticker-launcher/releases/latest). The repository is private, so you need to be signed in to GitHub.
+2. Run Setup. You do not need administrator rights or .NET. **Ticker Launcher** will appear in the Start menu.
 
-**Если Windows не даёт скачать или запустить установщик.** Без подписи предупреждения возможны, но причины бывают разные:
+Install a new version over the old one: your settings, history and log are kept. The installed version is shown in the settings, in the «О программе» (About) section. If its number is the same as Setup's, Setup will offer Repair instead of an update.
 
-- **SmartScreen: «Система Windows защитила ваш компьютер».** Если файл из релиза этого репозитория, нажмите **Подробнее → Выполнить в любом случае**.
-- **Defender нашёл угрозу (Virus detected).** Не отключайте защиту и не восстанавливайте файл из карантина. Обновите базы Defender и скачайте файл ещё раз. Если не помогло, не запускайте его, пока не выяснится причина.
-- **Smart App Control заблокировал файл.** Кнопки «Выполнить в любом случае» там нет. Не отключайте защиту, дождитесь подписанной сборки.
+**If Windows won't let you download or run the installer.** Warnings are possible when the installer is unsigned, but they can have different causes:
 
-## Настройка TWS
+- **SmartScreen: "Windows protected your PC"** («Система Windows защитила ваш компьютер»). If the file comes from a release in this repository, click **More info → Run anyway** («Подробнее» → «Выполнить в любом случае»).
+- **Defender found a threat (Virus detected).** Do not turn off protection or restore the file from quarantine. Update the Defender definitions and download the file again. If that does not help, do not run the file until the cause is known.
+- **Smart App Control blocked the file.** It has no "Run anyway" button. Do not turn off protection; wait for a signed build.
 
-Сначала проверьте всё на **paper**. К live подключайтесь только после [проверки ниже](#проверка-перед-live).
+## Setting up TWS
 
-1. Войдите в TWS. Рекомендуется версия 10.50.02 или новее.
-2. Откройте **Global Configuration → API → Settings** (Глобальная конфигурация → API → Настройки):
-   - включите **Enable ActiveX and Socket Clients** и **Allow connections from localhost only**;
-   - **Socket port**: `7497` для paper, `7496` для live. В программе выберите тот же счёт: **Настройки → Подключение**;
-   - в **Trusted IPs** добавьте `127.0.0.1`, чтобы TWS не спрашивала подтверждение;
-   - **Read-Only API** можно не выключать.
-3. Если меняли порт, перезапустите TWS или войдите в неё заново.
-4. В окнах TWS, которые должны переключаться вместе, нажмите на цепочку в заголовке и выберите одну и ту же группу. Номер и цвет группы показывает TWS. По умолчанию программа использует группу 1. Окна без цепочки не переключаются.
+Check everything on **paper** first. Connect to live only after completing the [checks below](#checks-before-going-live).
 
-Значок в трее: зелёный — есть соединение, жёлтый — подключение, красный — соединения нет.
+1. Log in to TWS. Version 10.50.02 or later is recommended.
+2. Open **Global Configuration → API → Settings** (Глобальная конфигурация → API → Настройки):
+   - turn on **Enable ActiveX and Socket Clients** and **Allow connections from localhost only**;
+   - **Socket port**: `7497` for paper, `7496` for live. Select the same account in the app: **Настройки → Подключение** (Settings → Connection);
+   - add `127.0.0.1` to **Trusted IPs** so that TWS does not ask for confirmation;
+   - you can leave **Read-Only API** on.
+3. If you changed the port, restart TWS or log in again.
+4. In each TWS window that should switch together with the others, click the chain icon in the title bar and choose the same group. TWS shows the group's number and color. By default the app uses group 1. Windows without the chain do not switch.
 
-## Как пользоваться
+Tray icon: green means connected, yellow means connecting, red means not connected.
 
-Нажмите **Ctrl+Space** или щёлкните по значку в трее, введите тикер и нажмите Enter. Фокус вернётся в прежнее окно. Если Windows этого не дала, щёлкните нужное окно сами.
+## How to use it
 
-| Ввод или клавиша | Что будет |
+Press **Ctrl+Space** or click the tray icon, type a ticker and press Enter. Focus returns to the previous window. If Windows does not allow this, click the window you need yourself.
+
+| Input or key | What happens |
 | --- | --- |
-| `AAPL` | Откроется в группе по умолчанию, регистр не важен |
-| `2 MSFT` или `2:MSFT` | Откроется в группе 2 (можно указать от 1 до 7) |
-| `BRK.B` | Откроется класс B: у IB он записан как `BRK B` |
-| ↑ / ↓ | Выбрать тикер из истории |
-| Tab | Подставить выбранный тикер |
-| Esc | Закрыть окно |
+| `AAPL` | Opens in the default group; case does not matter |
+| `2 MSFT` or `2:MSFT` | Opens in group 2 (you can specify 1 to 7) |
+| `BRK.B` | Opens class B: IB lists it as `BRK B` |
+| ↑ / ↓ | Select a ticker from the history |
+| Tab | Fill in the selected ticker |
+| Esc | Close the window |
 
-Открываются только акции США в долларах. Если тикер есть на нескольких биржах, программа выбирает в таком порядке: NASDAQ, NYSE, ARCA, AMEX, BATS, IEX.
+Only US stocks in dollars can be opened. If a ticker is listed on several exchanges, the app chooses in this order: NASDAQ, NYSE, ARCA, AMEX, BATS, IEX.
 
-В настройках изменения применяются сразу, а текстовые поля — по Enter, при переходе к другому полю или при закрытии окна. Токен GitHub сохраняется только кнопкой «Сохранить токен».
+Changes in the settings apply immediately. Text fields apply on Enter, when you move to another field or when you close the window. The GitHub token is saved only by the «Сохранить токен» (Save token) button.
 
-## Обновления
+## Updates
 
-Программа проверяет обновления, только если сохранён токен GitHub: примерно через 20 секунд после запуска и затем каждые 4 часа. Она скачает новую версию и предложит перезапуск. Если отказаться, обновление установится при следующем запуске. Проверить вручную: **Проверить обновления** в меню трея.
+The app checks for updates only if a GitHub token is saved: about 20 seconds after startup and then every 4 hours. It downloads the new version and offers to restart. If you decline, the update is installed the next time the app starts. To check manually, choose **Проверить обновления** (Check for updates) in the tray menu.
 
-1. В GitHub откройте **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-2. Выберите **Only select repositories → ticker-launcher** и дайте только право **Contents: Read-only**.
-3. В программе откройте **Настройки → Обновления**, вставьте токен, нажмите **Сохранить токен**, затем **Проверить доступ**.
+1. In GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Choose **Only select repositories → ticker-launcher** and grant only the **Contents: Read-only** permission.
+3. In the app, open **Настройки → Обновления** (Settings → Updates), paste the token, click **Сохранить токен** (Save token), then **Проверить доступ** (Check access).
 
-Токен хранится зашифрованным для вашего пользователя Windows и не пишется в журнал. Чтобы выключить проверки, нажмите **Удалить токен**.
+The token is stored encrypted for your Windows user and is not written to the log. To turn off update checks, click **Удалить токен** (Delete token).
 
-## Если не работает
+## Troubleshooting
 
-Журнал: `%LOCALAPPDATA%\TickerLauncher\logs\ticker-launcher.log`. Папку с ним открывает кнопка в разделе «О программе». Настройки и история (`settings.json`, `history.json`) лежат в `%AppData%\TickerLauncher`.
+Log: `%LOCALAPPDATA%\TickerLauncher\logs\ticker-launcher.log`. A button in the «О программе» (About) section opens its folder. The settings and history (`settings.json`, `history.json`) are in `%AppData%\TickerLauncher`.
 
-| Проблема | Что делать |
+| Problem | What to do |
 | --- | --- |
-| Нет соединения, connection refused, код 502 | Проверьте, что TWS запущена, API включён и порт совпадает: 7497 для paper, 7496 для live. После перезапуска TWS программа подключится сама |
-| clientId занят, код 326 | Укажите другой номер: **Подключение → Дополнительно**. По умолчанию 77. Перезапуск не нужен |
-| Строка не открывается по Ctrl+Space | Сочетание может быть занято, например переключением языка. Щёлкните по значку в трее или задайте другое: **Основное → Горячая клавиша** |
-| Нет значка в трее | Посмотрите журнал. Вторая копия не запускается: повторный запуск открывает настройки уже работающей программы |
-| Тикер не найден, код 200 | Проверьте, что это акция США в долларах. Опционы, фьючерсы и валюта не поддерживаются |
-| Ошибки нет, но окна не переключились | Проверьте, что у окон выбрана нужная группа. TWS не сообщает об успешном переключении, поэтому ошибки может не быть. **Подключение → Проверить соединение** покажет доступные группы |
-| Нет доступа к обновлениям | «Токен не принят» — создайте новый. «Нет доступа» — проверьте репозиторий и право Contents: Read-only |
+| No connection, connection refused, code 502 | Check that TWS is running, the API is enabled and the port matches: 7497 for paper, 7496 for live. After TWS restarts, the app reconnects on its own |
+| clientId is in use, code 326 | Enter a different number: **Подключение → Дополнительно** (Connection → Advanced). The default is 77. No restart is needed |
+| The ticker popup does not open with Ctrl+Space | Something else may be using the key combination, such as the input language switch. Click the tray icon or set a different combination: **Основное → Горячая клавиша** (General → Hotkey) |
+| No tray icon | Check the log. A second instance does not start: launching the app again opens the settings of the one already running |
+| Ticker not found, code 200 | Check that it is a US stock in dollars. Options, futures and currencies are not supported |
+| No error, but the windows did not switch | Check that the windows have the right group selected. TWS does not report a successful switch, so there may be no error. **Подключение → Проверить соединение** (Connection → Check connection) shows the available groups |
+| No access to updates | «Токен не принят» (Token not accepted): create a new one. «Нет доступа» (No access): check the repository and the Contents: Read-only permission |
 
-## Проверка перед live
+## Checks before going live
 
-Пройдите все пункты на paper:
+Complete every item on paper:
 
-1. Значок в трее зелёный. **Проверить соединение** находит AAPL как акцию и показывает группы, а тикер в окнах TWS не меняется.
-2. Строка открывается по Ctrl+Space в центре активного монитора, курсор уже в ней. Пока вы печатаете, окна TWS не меняются.
-3. `AAPL` и `QqQ` меняют все окна группы 1. Окна других групп и другие программы не меняются, фокус возвращается.
-4. `BRK.B` открывает акцию BRK B, а не опцион.
-5. `2 MSFT` меняет только группу 2.
-6. `ZZZZZ` показывает ошибку, окна не меняются.
-7. Esc закрывает строку и возвращает фокус. Стрелки и Tab работают с историей.
-8. Новая горячая клавиша работает сразу, а старая больше не работает.
-9. С неверным портом значок становится красным, в разделе «Подключение» видна ошибка. С верным портом он снова зелёный без перезапуска.
-10. Если clientId занят другой программой, это видно в статусе и журнале. Со свободным clientId соединение восстанавливается.
-11. Когда TWS закрыта, значок красный. После её запуска программа подключается сама примерно за полминуты.
-12. С включённым автозапуском программа запускается при входе в Windows.
+1. The tray icon is green. **Проверить соединение** (Check connection) finds AAPL as a stock and shows the groups, and the ticker in the TWS windows does not change.
+2. Ctrl+Space opens the ticker popup in the center of the active monitor, with the cursor already in it. The TWS windows do not change while you type.
+3. `AAPL` and `QqQ` change all the windows in group 1. Windows in other groups and other programs do not change, and focus returns.
+4. `BRK.B` opens the BRK B stock, not an option.
+5. `2 MSFT` changes only group 2.
+6. `ZZZZZ` shows an error and the windows do not change.
+7. Esc closes the popup and returns focus. The arrow keys and Tab work with the history.
+8. A new hotkey works immediately, and the old one no longer works.
+9. With a wrong port, the icon turns red and the «Подключение» (Connection) section shows an error. With the right port, it turns green again without a restart.
+10. If another program is using the clientId, the status and the log show it. With a free clientId, the connection is restored.
+11. When TWS is closed, the icon is red. After TWS starts, the app connects on its own within about half a minute.
+12. With autostart on, the app starts when you sign in to Windows.
 
-## Разработка
+## Development
 
-Нужны Windows и .NET 10 SDK. Пошаговые инструкции для людей и Claude Code:
+You need Windows and the .NET 10 SDK. Step-by-step instructions for people and Claude Code:
 
-- [как запускать тесты](.claude/skills/running-tests/SKILL.md);
-- [как собрать приложение и установщик](.claude/skills/building-installer/SKILL.md).
+- [how to run the tests](.claude/skills/running-tests/SKILL.md);
+- [how to build the app and the installer](.claude/skills/building-installer/SKILL.md).
 
-На коммиты в `main` и PR CI запускает только тесты. Тег `v*` запускает тесты, собирает установщик и публикует релиз. Чтобы собрать установщик без релиза, откройте **Actions → ci → Run workflow**. Он появится в артефакте **TickerLauncher-Setup** и будет храниться 7 дней. Его версия `1.0.0-ci.N` старше релизов, поэтому поверх релиза его не ставьте.
+On commits to `main` and PRs, CI runs only the tests. A `v*` tag runs the tests, builds the installer and publishes a release. To build the installer without a release, open **Actions → ci → Run workflow**. It appears in the **TickerLauncher-Setup** artifact and is kept for 7 days. Its version, `1.0.0-ci.N`, is lower than the release versions, so do not install it over a release.
 
-Устройство проекта описано в [CLAUDE.md](CLAUDE.md).
+The project structure is described in [CLAUDE.md](CLAUDE.md).
 
-## Лицензия TWS API
+## TWS API license
 
-Официальный C#-клиент TWS API 10.50.02 от Interactive Brokers лежит в `third_party/twsapi` без изменений, его лицензия — GPL-3.0. Репозиторий держите приватным. В клиенте есть методы для заявок, но программа их не вызывает, это проверяют тесты.
+The official Interactive Brokers C# client for TWS API 10.50.02 is in `third_party/twsapi`, unmodified, under the GPL-3.0 license. Keep the repository private. The client has methods for orders, but the app does not call them; tests check this.
