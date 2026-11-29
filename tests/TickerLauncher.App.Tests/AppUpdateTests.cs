@@ -12,6 +12,8 @@ public class AppUpdateTests : IDisposable
     private const string FirstToken = "ghp_first_token_1";
     private const string SecondToken = "ghp_second_token_2";
 
+    private static readonly string UpToDate = "Обновлений нет. Установлена последняя версия " + AppVersion.Display;
+
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "tl-updates-" + Guid.NewGuid().ToString("N"));
     private readonly RollingFileLog _log;
     private readonly List<FakeClient> _clients = [];
@@ -160,7 +162,7 @@ public class AppUpdateTests : IDisposable
         await updates.CheckNowAsync();
 
         Assert.Equal(
-            [("Обновлений нет. Версия " + AppVersion.Display, false), ("Обновлений нет. Версия " + AppVersion.Display, true)],
+            [(UpToDate, false), (UpToDate, true)],
             notes);
     }
 
@@ -202,6 +204,121 @@ public class AppUpdateTests : IDisposable
     }
 
     [Fact]
+    public async Task Only_a_check_that_found_nothing_newer_says_the_version_is_the_latest()
+    {
+        Offered = null;
+        using var updates = NewUpdates();
+        var notes = new List<bool>();
+        updates.Note += note => notes.Add(note.UpToDate);
+
+        updates.Configure(new AppSettings(), null);
+        await updates.CheckNowAsync();
+        updates.Configure(new AppSettings(), FirstToken);
+        await updates.CheckNowAsync();
+        Offered = "1.2.3";
+        _clients[0].FailWith = new IOException("connection reset");
+        await updates.CheckNowAsync();
+
+        Assert.Equal([false, true, false], notes);
+    }
+
+    [Fact]
+    public async Task A_found_update_that_is_not_on_disk_after_the_download_is_reported()
+    {
+        // Without a note the line would go back to an older one, such as «Установлена последняя версия».
+        using var updates = NewUpdates();
+        updates.Configure(new AppSettings(), FirstToken);
+        _clients[0].LosesDownload = true;
+        var notes = new List<(string Text, bool UpToDate)>();
+        updates.Note += note => notes.Add((note.Text, note.UpToDate));
+
+        await updates.CheckNowAsync();
+
+        Assert.Equal([("Не удалось подготовить обновление.", false)], notes);
+        Assert.Null(updates.PendingVersion);
+    }
+
+    [Fact]
+    public async Task A_subscriber_that_throws_does_not_leave_the_update_line_checking()
+    {
+        var host = SettingsWindowTests.NewHost(HostDir());
+        var calls = 0;
+        host.UpdateStateChanged += () =>
+        {
+            if (++calls == 1)
+                throw new InvalidOperationException("window");
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => host.ShowUpdateCheckAsync(Task.CompletedTask));
+
+        Assert.False(host.IsCheckingForUpdates);
+    }
+
+    [Fact]
+    public async Task An_update_downloaded_during_a_check_is_on_the_update_line_after_it()
+    {
+        var host = SettingsWindowTests.NewHost(HostDir());
+        var check = new TaskCompletionSource();
+        var shown = host.ShowUpdateCheckAsync(check.Task);
+
+        host.ShowUpdateDownloaded("1.2.3");
+        Assert.Equal("Проверяю обновления…", host.UpdateState);
+        Assert.Equal("1.2.3", host.DownloadedUpdate);
+
+        check.SetResult();
+        await shown;
+        Assert.Equal("Скачана версия 1.2.3 — перезапустить", host.UpdateState);
+    }
+
+    [Fact]
+    public async Task The_update_line_shows_a_check_until_the_last_one_ends()
+    {
+        var host = SettingsWindowTests.NewHost(HostDir());
+        var before = host.UpdateState;
+        var first = new TaskCompletionSource();
+        var second = new TaskCompletionSource();
+
+        var showFirst = host.ShowUpdateCheckAsync(first.Task);
+        var showSecond = host.ShowUpdateCheckAsync(second.Task);
+        Assert.True(host.IsCheckingForUpdates);
+        Assert.Equal("Проверяю обновления…", host.UpdateState);
+
+        first.SetResult();
+        await showFirst;
+        Assert.True(host.IsCheckingForUpdates);
+
+        second.SetResult();
+        await showSecond;
+        Assert.False(host.IsCheckingForUpdates);
+        Assert.Equal(before, host.UpdateState);
+    }
+
+    [Fact]
+    public async Task A_check_that_throws_does_not_leave_the_update_line_checking()
+    {
+        var host = SettingsWindowTests.NewHost(HostDir());
+
+        await Assert.ThrowsAsync<IOException>(() => host.ShowUpdateCheckAsync(Task.FromException(new IOException("gone"))));
+
+        Assert.False(host.IsCheckingForUpdates);
+    }
+
+    [Fact]
+    public void A_later_note_or_change_withdraws_the_latest_version_mark()
+    {
+        var host = SettingsWindowTests.NewHost(HostDir());
+
+        host.ShowUpdateNote(UpToDate, upToDate: true);
+        Assert.True(host.IsUpToDate);
+        host.ShowUpdateNote("Не удалось проверить обновления.");
+        Assert.False(host.IsUpToDate);
+
+        host.ShowUpdateNote(UpToDate, upToDate: true);
+        host.ShowUpdatesNotChecked(needsToken: false);
+        Assert.False(host.IsUpToDate);
+    }
+
+    [Fact]
     public void Before_a_check_the_update_line_does_not_claim_there_are_no_updates()
     {
         var host = SettingsWindowTests.NewHost(HostDir());
@@ -220,8 +337,9 @@ public class AppUpdateTests : IDisposable
         host.ShowUpdateDownloaded("1.2.3");
 
         host.ShowUpdatesNotChecked(needsToken: true);
-        host.ShowUpdateNote("Обновлений нет. Версия " + AppVersion.Display);
+        host.ShowUpdateNote(UpToDate, upToDate: true);
 
+        Assert.False(host.IsUpToDate);
         Assert.Equal("Скачана версия 1.2.3 — перезапустить", host.UpdateState);
         Assert.Equal("1.2.3", host.DownloadedUpdate);
     }
@@ -292,6 +410,9 @@ public class AppUpdateTests : IDisposable
         /// <summary>Like Velopack: a download removes the other packages, even when it fails.</summary>
         public bool CleansDisk { get; set; }
 
+        /// <summary>The download succeeds, but its package is gone from the disk right after it.</summary>
+        public bool LosesDownload { get; set; }
+
         public int Applied { get; private set; }
 
         public bool IsInstalled => true;
@@ -310,7 +431,7 @@ public class AppUpdateTests : IDisposable
                 disk.OnDisk = null;
             if (FailWith != null)
                 throw FailWith;
-            disk.OnDisk = offered;
+            disk.OnDisk = LosesDownload ? null : offered;
             return offered;
         }
 

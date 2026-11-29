@@ -45,7 +45,13 @@ internal partial class UpdatesPage : UserControl, ISettingsPage
 
     private void ShowState()
     {
+        var checking = _host.IsCheckingForUpdates;
         StateText.Text = _host.UpdateState;
+        // A hidden ring that is still indeterminate would keep WPF ticking.
+        CheckRing.IsIndeterminate = checking;
+        CheckRing.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
+        UpToDateIcon.Visibility = _host.IsUpToDate ? Visibility.Visible : Visibility.Collapsed;
+        CheckButton.IsEnabled = !checking;
         RestartButton.Visibility = _host.DownloadedUpdate == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
