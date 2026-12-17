@@ -219,10 +219,17 @@ public partial class LauncherWindow : Window
             // Replaced by a newer launch: that one reports.
             if (launch.IsCancellationRequested)
                 return;
-            _host.Notify(result.Message);
-            if (shown != _shown)
+            var confirmed = result.Ok && result.Confirmed;
+            // The popup that started the launch is gone (Enter and then a click into TWS): a problem goes to
+            // a balloon, or nobody sees it. A ticker TWS switched to needs no balloon; the open popup shows the result.
+            if (shown != _shown || !IsVisible || _closing)
+            {
+                if (!confirmed)
+                    _host.Notify(result.Message);
                 return;
-            if (result.Ok && result.Confirmed)
+            }
+
+            if (confirmed)
             {
                 StatusLine.Text = result.Message;
                 await Task.Delay(600);

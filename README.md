@@ -34,7 +34,7 @@ Tray icon: green means connected, yellow means connecting, red means not connect
 
 ## How to use it
 
-Press **Ctrl+Space** or click the tray icon, type a ticker and press Enter. Focus returns to the previous window. If Windows does not allow this, click the window you need yourself.
+Press **Ctrl+Space** or click the tray icon, type a ticker and press Enter. Focus returns to the previous window. If Windows does not allow this, click the window you need yourself. The popup shows the result. A tray notification appears only if the ticker did not open and the popup was already closed.
 
 | Input or key | What happens |
 | --- | --- |
