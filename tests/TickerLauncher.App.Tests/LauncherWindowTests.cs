@@ -252,6 +252,81 @@ public class LauncherWindowTests
     });
 
     [Fact]
+    public void A_confirmed_launch_shows_no_balloon() => SettingsWindowTests.OnWpf(dir =>
+    {
+        var launches = new List<TaskCompletionSource<LaunchResult>>();
+        var host = SettingsWindowTests.NewHost(dir, launch: Held(launches));
+        var balloons = new List<string>();
+        host.Toast += balloons.Add;
+        var launcher = new LauncherWindow(host);
+        try
+        {
+            OpenAndSubmit(launcher, "AAPL");
+            launches[0].SetResult(new LaunchResult(true, "AAPL", 1, 265598, "265598@SMART", LaunchError.None, "AAPL открыт в группе 1", Confirmed: true));
+            SettingsWindowTests.WaitUntil(() => ((TextBlock)launcher.FindName("StatusLine")).Text == "AAPL открыт в группе 1", TimeSpan.FromSeconds(5), "the result line");
+
+            Assert.Empty(balloons);
+        }
+        finally
+        {
+            Release(launches);
+            launcher.Close();
+        }
+    });
+
+    [Fact]
+    public void A_failure_the_popup_shows_raises_no_balloon() => SettingsWindowTests.OnWpf(dir =>
+    {
+        var launches = new List<TaskCompletionSource<LaunchResult>>();
+        var host = SettingsWindowTests.NewHost(dir, launch: Held(launches));
+        var balloons = new List<string>();
+        host.Toast += balloons.Add;
+        var launcher = new LauncherWindow(host);
+        try
+        {
+            OpenAndSubmit(launcher, "ZZZZ");
+            launches[0].SetResult(LaunchResult.Fail(LaunchError.NotFound));
+            var error = (TextBlock)launcher.FindName("ErrorLine");
+            SettingsWindowTests.WaitUntil(() => error.Visibility == Visibility.Visible, TimeSpan.FromSeconds(5), "the error row");
+
+            Assert.Empty(balloons);
+        }
+        finally
+        {
+            Release(launches);
+            launcher.Close();
+        }
+    });
+
+    [Fact]
+    public void A_failure_after_the_popup_closed_shows_a_balloon() => SettingsWindowTests.OnWpf(dir =>
+    {
+        var launches = new List<TaskCompletionSource<LaunchResult>>();
+        var host = SettingsWindowTests.NewHost(dir, launch: Held(launches));
+        var balloons = new List<string>();
+        host.Toast += balloons.Add;
+        var launcher = new LauncherWindow(host);
+        try
+        {
+            // Enter and then a click into TWS: the popup is gone before TWS answers.
+            var input = OpenAndSubmit(launcher, "ZZZZ");
+            SettingsWindowTests.Press(input, Key.Escape);
+            SettingsWindowTests.WaitUntil(() => !launcher.IsVisible, TimeSpan.FromSeconds(5), "the popup to hide");
+
+            var failure = LaunchResult.Fail(LaunchError.NotFound);
+            launches[0].SetResult(failure);
+            SettingsWindowTests.WaitUntil(() => balloons.Count > 0, TimeSpan.FromSeconds(5), "the balloon");
+
+            Assert.Equal([failure.Message], balloons);
+        }
+        finally
+        {
+            Release(launches);
+            launcher.Close();
+        }
+    });
+
+    [Fact]
     public void A_launch_replaced_by_a_newer_one_shows_no_balloon() => SettingsWindowTests.OnWpf(dir =>
     {
         var launches = new List<TaskCompletionSource<LaunchResult>>();
@@ -268,8 +343,9 @@ public class LauncherWindowTests
             input.Text = "MSFT";
             SettingsWindowTests.Press(input, Key.Enter);
 
-            // It had reached TWS before it was replaced, so it still finishes with a result.
-            launches[0].SetResult(new LaunchResult(true, "AAPL", 1, 265598, "265598@SMART", LaunchError.None, "AAPL открыт в группе 1", Confirmed: true));
+            // It had reached TWS before it was replaced, so it still finishes with a result, here one
+            // that would show a balloon had it not been replaced.
+            launches[0].SetResult(new LaunchResult(true, "AAPL", 1, 265598, "265598@SMART", LaunchError.None, "TWS не подтвердил — окна не привязаны к группе 1?"));
             Wait(100);
 
             Assert.Empty(balloons);
