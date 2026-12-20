@@ -56,7 +56,7 @@ $repoUrl = "https://github.com/rkhakov/ticker-launcher"
 if ($env:GITHUB_REF -like "refs/tags/v*") {
     if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN)) { throw "GITHUB_TOKEN is missing." }
     $env:VPK_TOKEN = $env:GITHUB_TOKEN
-    Write-Host "Downloading the previous private release so a delta can be built."
+    Write-Host "Downloading the previous release so a delta can be built."
     & $vpk download github --repoUrl $repoUrl --outputDir $releases
     if ($LASTEXITCODE -ne 0) {
         Write-Host "No previous release yet. Packing a full package only."
@@ -268,7 +268,6 @@ Write-Host "Delta: $($delta.Name)"
 $appLog = Join-Path $env:LOCALAPPDATA "TickerLauncher\logs\ticker-launcher.log"
 if (Test-Path $appLog) { Remove-Item $appLog -Force }
 $env:TICKERLAUNCHER_UPDATE_URL = $labFeed
-Remove-Item Env:TICKERLAUNCHER_UPDATE_TOKEN -ErrorAction SilentlyContinue
 Get-Process TickerLauncher -ErrorAction SilentlyContinue | Stop-Process -Force
 $update = Start-Process -FilePath $labExe -ArgumentList "--update-smoke" -PassThru
 if (-not $update.WaitForExit(60000)) {
@@ -290,7 +289,7 @@ if (Test-Path $signFile) { Remove-Item $signFile -Force }
 if ($env:GITHUB_REF -like "refs/tags/v*") {
     if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN)) { throw "GITHUB_TOKEN is missing." }
     $env:VPK_TOKEN = $env:GITHUB_TOKEN
-    Write-Host "Publishing the release to the private repository."
+    Write-Host "Publishing the release to GitHub."
     Invoke-Vpk @(
         "--yes", "--skip-updates", "upload", "github",
         "--outputDir", $releases,

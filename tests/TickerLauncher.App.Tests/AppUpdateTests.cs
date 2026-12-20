@@ -2,15 +2,13 @@ using System.IO;
 using TickerLauncher.App.Updates;
 using TickerLauncher.Core.Logging;
 using TickerLauncher.Core.Settings;
-using TickerLauncher.Core.Updates;
 using Xunit;
 
 namespace TickerLauncher.App.Tests;
 
 public class AppUpdateTests : IDisposable
 {
-    private const string FirstToken = "ghp_first_token_1";
-    private const string SecondToken = "ghp_second_token_2";
+    private const string OtherFeed = "https://updates.example.com/feed";
 
     private static readonly string UpToDate = "Обновлений нет. Установлена последняя версия " + AppVersion.Display;
 
@@ -37,11 +35,11 @@ public class AppUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task A_download_that_ends_after_the_token_changed_is_still_offered()
+    public async Task A_download_that_ends_after_the_feed_changed_is_still_offered()
     {
-        // Velopack installs a downloaded package on the next start whatever the token is by then.
+        // Velopack installs a downloaded package on the next start whatever the feed is by then.
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         var first = _clients[0];
         first.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string? ready = null;
@@ -49,7 +47,7 @@ public class AppUpdateTests : IDisposable
 
         var check = updates.CheckNowAsync();
         await first.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        updates.Configure(new AppSettings(), SecondToken);
+        updates.Configure(new AppSettings { UpdateUrl = OtherFeed });
         first.Hold.SetResult();
         await check.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -60,17 +58,15 @@ public class AppUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task Changing_the_feed_or_removing_the_token_keeps_a_downloaded_update()
+    public async Task Changing_the_feed_keeps_a_downloaded_update()
     {
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         await updates.CheckNowAsync();
         Assert.Equal("1.2.3", updates.PendingVersion);
 
-        updates.Configure(new AppSettings { UpdateUrl = "https://updates.example.com/feed" }, FirstToken);
-        updates.Configure(new AppSettings(), null);
+        updates.Configure(new AppSettings { UpdateUrl = OtherFeed });
 
-        Assert.True(updates.NeedsToken);
         Assert.Equal("1.2.3", updates.PendingVersion);
         Assert.True(updates.ApplyAndRestart());
         Assert.Equal(1, _clients[0].Applied);
@@ -81,7 +77,7 @@ public class AppUpdateTests : IDisposable
     {
         // Velopack's download cleans up every other package even when the download fails.
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         await updates.CheckNowAsync();
         var cleared = 0;
         updates.PendingCleared += () => cleared++;
@@ -100,7 +96,7 @@ public class AppUpdateTests : IDisposable
     public async Task The_same_download_found_again_is_not_announced_again()
     {
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         var ready = new List<string>();
         updates.Ready += ready.Add;
 
@@ -114,7 +110,7 @@ public class AppUpdateTests : IDisposable
     public async Task A_check_the_user_asked_for_answers_when_the_update_is_already_on_offer()
     {
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         await updates.CheckInBackgroundAsync();
         var ready = new List<string>();
         updates.Ready += ready.Add;
@@ -129,7 +125,7 @@ public class AppUpdateTests : IDisposable
     {
         // HttpClient reports its timeout as TaskCanceledException; the background loop ends on cancellation.
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         _clients[0].FailWith = new TaskCanceledException("timeout");
         var notes = new List<string>();
         updates.Note += note => notes.Add(note.Text);
@@ -140,13 +136,13 @@ public class AppUpdateTests : IDisposable
     }
 
     [Fact]
-    public void Configure_reports_whether_the_feed_or_token_changed()
+    public void Configure_reports_whether_the_feed_changed()
     {
         using var updates = NewUpdates();
 
-        Assert.True(updates.Configure(new AppSettings(), FirstToken));
-        Assert.False(updates.Configure(new AppSettings { Theme = "light" }, FirstToken));
-        Assert.True(updates.Configure(new AppSettings(), SecondToken));
+        Assert.True(updates.Configure(new AppSettings()));
+        Assert.False(updates.Configure(new AppSettings { Theme = "light" }));
+        Assert.True(updates.Configure(new AppSettings { UpdateUrl = OtherFeed }));
     }
 
     [Fact]
@@ -154,7 +150,7 @@ public class AppUpdateTests : IDisposable
     {
         Offered = null;
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         var notes = new List<(string Text, bool UserInitiated)>();
         updates.Note += note => notes.Add((note.Text, note.UserInitiated));
 
@@ -167,11 +163,11 @@ public class AppUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task A_check_on_the_previous_token_reports_nothing_about_the_new_one()
+    public async Task A_check_on_the_previous_feed_reports_nothing_about_the_new_one()
     {
         Offered = null;
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         var first = _clients[0];
         first.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var notes = new List<string>();
@@ -179,7 +175,7 @@ public class AppUpdateTests : IDisposable
 
         var check = updates.CheckNowAsync();
         await first.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        updates.Configure(new AppSettings(), SecondToken);
+        updates.Configure(new AppSettings { UpdateUrl = OtherFeed });
         first.Hold.SetResult();
         await check.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -187,19 +183,19 @@ public class AppUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task A_note_names_the_feed_and_token_it_was_about()
+    public async Task A_note_names_the_feed_it_was_about()
     {
         // App compares it on the UI thread: a change can land between the check and the note.
         Offered = null;
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         UpdateNote? note = null;
         updates.Note += reported => note = reported;
 
         await updates.CheckNowAsync();
         Assert.Equal(updates.Source, note?.Source);
 
-        updates.Configure(new AppSettings(), SecondToken);
+        updates.Configure(new AppSettings { UpdateUrl = OtherFeed });
         Assert.NotEqual(updates.Source, note?.Source);
     }
 
@@ -211,15 +207,13 @@ public class AppUpdateTests : IDisposable
         var notes = new List<bool>();
         updates.Note += note => notes.Add(note.UpToDate);
 
-        updates.Configure(new AppSettings(), null);
-        await updates.CheckNowAsync();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         await updates.CheckNowAsync();
         Offered = "1.2.3";
         _clients[0].FailWith = new IOException("connection reset");
         await updates.CheckNowAsync();
 
-        Assert.Equal([false, true, false], notes);
+        Assert.Equal([true, false], notes);
     }
 
     [Fact]
@@ -227,7 +221,7 @@ public class AppUpdateTests : IDisposable
     {
         // Without a note the line would go back to an older one, such as «Установлена последняя версия».
         using var updates = NewUpdates();
-        updates.Configure(new AppSettings(), FirstToken);
+        updates.Configure(new AppSettings());
         _clients[0].LosesDownload = true;
         var notes = new List<(string Text, bool UpToDate)>();
         updates.Note += note => notes.Add((note.Text, note.UpToDate));
@@ -314,7 +308,7 @@ public class AppUpdateTests : IDisposable
         Assert.False(host.IsUpToDate);
 
         host.ShowUpdateNote(UpToDate, upToDate: true);
-        host.ShowUpdatesNotChecked(needsToken: false);
+        host.ShowUpdatesNotChecked();
         Assert.False(host.IsUpToDate);
     }
 
@@ -323,11 +317,8 @@ public class AppUpdateTests : IDisposable
     {
         var host = SettingsWindowTests.NewHost(HostDir());
 
-        host.ShowUpdatesNotChecked(needsToken: false);
+        host.ShowUpdatesNotChecked();
         Assert.Equal("Обновления ещё не проверялись", host.UpdateState);
-
-        host.ShowUpdatesNotChecked(needsToken: true);
-        Assert.Equal(GitHubFeed.Describe(FeedAccess.NoToken), host.UpdateState);
     }
 
     [Fact]
@@ -336,7 +327,7 @@ public class AppUpdateTests : IDisposable
         var host = SettingsWindowTests.NewHost(HostDir());
         host.ShowUpdateDownloaded("1.2.3");
 
-        host.ShowUpdatesNotChecked(needsToken: true);
+        host.ShowUpdatesNotChecked();
         host.ShowUpdateNote(UpToDate, upToDate: true);
 
         Assert.False(host.IsUpToDate);
@@ -357,33 +348,6 @@ public class AppUpdateTests : IDisposable
         Assert.Null(host.DownloadedUpdate);
     }
 
-    [Fact]
-    public void A_token_that_cannot_be_encrypted_is_not_saved()
-    {
-        // DPAPI fails when the Windows profile is not loaded or its keys are damaged.
-        var dir = HostDir();
-        var host = SettingsWindowTests.NewHost(dir, protectToken: _ => throw new System.Security.Cryptography.CryptographicException("profile keys"));
-
-        var result = host.Update(_ => { }, "ghp_valid_token_1");
-
-        Assert.False(result.Saved);
-        Assert.Contains("profile keys", result.Warning);
-        Assert.True(string.IsNullOrEmpty(host.Settings.UpdateTokenProtected));
-        Assert.False(File.Exists(Path.Combine(dir, "settings.json")));
-    }
-
-    [Fact]
-    public void A_legacy_token_that_cannot_be_encrypted_leaves_the_file_without_it()
-    {
-        var settings = new AppSettings { UpdateToken = "ghp_legacy_token_1" };
-
-        var save = TokenVault.AbsorbLegacy(settings, _ => throw new System.Security.Cryptography.CryptographicException("profile keys"));
-
-        Assert.True(save);
-        Assert.Null(settings.UpdateToken);
-        Assert.True(string.IsNullOrEmpty(settings.UpdateTokenProtected));
-    }
-
     private string HostDir()
     {
         var dir = Path.Combine(_dir, "host");
@@ -391,8 +355,8 @@ public class AppUpdateTests : IDisposable
         return dir;
     }
 
-    // The developer's TICKERLAUNCHER_UPDATE_URL / _TOKEN must not change what these tests see.
-    private AppUpdate NewUpdates() => new(_log, (feed, token) =>
+    // The developer's TICKERLAUNCHER_UPDATE_URL must not change what these tests see.
+    private AppUpdate NewUpdates() => new(_log, feed =>
     {
         var client = new FakeClient(this);
         _clients.Add(client);

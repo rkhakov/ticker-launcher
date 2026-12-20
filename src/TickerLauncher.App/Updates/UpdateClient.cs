@@ -2,7 +2,7 @@ using Velopack;
 
 namespace TickerLauncher.App.Updates;
 
-/// <summary>What <see cref="AppUpdate"/> needs from Velopack for one feed and token. Tests replace it.</summary>
+/// <summary>What <see cref="AppUpdate"/> needs from Velopack for one feed. Tests replace it.</summary>
 internal interface IUpdateClient
 {
     bool IsInstalled { get; }
@@ -12,7 +12,7 @@ internal interface IUpdateClient
 
     /// <summary>
     /// The newest package downloaded and verified on disk: what a restart installs, and what Velopack
-    /// installs on the next start by itself. The same for every feed and token. Null when there is none.
+    /// installs on the next start by itself. The same for every feed. Null when there is none.
     /// </summary>
     string? PendingRestart { get; }
 

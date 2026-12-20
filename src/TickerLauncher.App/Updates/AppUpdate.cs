@@ -18,7 +18,7 @@ public sealed record UpdateNote(string Text, bool UserInitiated, int Source, boo
 /// the TWS connection. A downloaded package is applied on the next start, or
 /// immediately when the user asks to restart. What is on offer is what Velopack
 /// would install (<see cref="IUpdateClient.PendingRestart"/>), read after every check:
-/// Velopack applies it on the next start whatever the feed and token are by then,
+/// Velopack applies it on the next start whatever the feed is by then,
 /// and its download removes other packages even when it fails.
 /// </summary>
 public sealed class AppUpdate : IDisposable
@@ -29,24 +29,22 @@ public sealed class AppUpdate : IDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _stop = new();
     private readonly object _sync = new();
-    private readonly Func<string, string?, IUpdateClient> _createClient;
+    private readonly Func<string, IUpdateClient> _createClient;
     private readonly Func<string, string?> _environment;
     private bool _configured;
     private int _source;
     private IUpdateClient? _client;
     private IUpdateClient? _pendingClient;
-    private string? _token;
     private string _feed = UpdateFeed.DefaultRepoUrl;
     private int _notInstalledLogged;
-    private int _noTokenLogged;
 
     public AppUpdate(RollingFileLog log)
-        : this(log, (feed, token) => new VelopackClient(CreateManager(feed, token)), Environment.GetEnvironmentVariable)
+        : this(log, feed => new VelopackClient(CreateManager(feed)), Environment.GetEnvironmentVariable)
     {
     }
 
     /// <summary>Tests pass a factory that stands in for Velopack, and their own environment.</summary>
-    internal AppUpdate(RollingFileLog log, Func<string, string?, IUpdateClient> createClient, Func<string, string?> environment)
+    internal AppUpdate(RollingFileLog log, Func<string, IUpdateClient> createClient, Func<string, string?> environment)
     {
         _log = log;
         _createClient = createClient;
@@ -56,10 +54,7 @@ public sealed class AppUpdate : IDisposable
     /// <summary>The version a restart installs, or null.</summary>
     public string? PendingVersion { get; private set; }
 
-    /// <summary>True while checks are off because the feed is a GitHub repository and there is no token.</summary>
-    public bool NeedsToken { get; private set; }
-
-    /// <summary>Counts feed and token changes. A note from a check on an earlier one is stale.</summary>
+    /// <summary>Counts feed changes. A note from a check on an earlier one is stale.</summary>
     public int Source
     {
         get
@@ -77,23 +72,19 @@ public sealed class AppUpdate : IDisposable
 
     public event Action<UpdateNote>? Note;
 
-    /// <summary>Returns true when the feed or the token changed (or on the first call).</summary>
-    public bool Configure(AppSettings settings, string? token)
+    /// <summary>Returns true when the feed changed (or on the first call).</summary>
+    public bool Configure(AppSettings settings)
     {
         var feed = UpdateFeed.Resolve(settings.UpdateUrl, _environment("TICKERLAUNCHER_UPDATE_URL"));
-        var normalizedToken = UpdateFeed.NormalizeToken(_environment("TICKERLAUNCHER_UPDATE_TOKEN"))
-            ?? UpdateFeed.NormalizeToken(token);
 
         lock (_sync)
         {
             // Saving unrelated settings (theme, port) does not rebuild the client.
-            if (_configured && string.Equals(feed, _feed, StringComparison.Ordinal)
-                && string.Equals(normalizedToken, _token, StringComparison.Ordinal))
+            if (_configured && string.Equals(feed, _feed, StringComparison.Ordinal))
                 return false;
 
             _configured = true;
             _feed = feed;
-            _token = normalizedToken;
             _source++;
             ReplaceClient();
         }
@@ -155,12 +146,10 @@ public sealed class AppUpdate : IDisposable
     {
         Directory.CreateDirectory(LogLocation.DirectoryPath());
         using var log = new RollingFileLog(LogLocation.FilePath());
-        string? token = null;
         try
         {
             var feed = UpdateFeed.Resolve(null, Environment.GetEnvironmentVariable("TICKERLAUNCHER_UPDATE_URL"));
-            token = UpdateFeed.NormalizeToken(Environment.GetEnvironmentVariable("TICKERLAUNCHER_UPDATE_TOKEN"));
-            var manager = CreateManager(feed, token);
+            var manager = CreateManager(feed);
             if (!manager.IsInstalled)
             {
                 log.Info("update smoke skipped: not installed");
@@ -182,7 +171,7 @@ public sealed class AppUpdate : IDisposable
         }
         catch (Exception ex)
         {
-            log.Error("update smoke: " + UpdateFeed.Redact(ex.ToString(), token));
+            log.Error("update smoke: " + ex);
             return 1;
         }
     }
@@ -208,14 +197,12 @@ public sealed class AppUpdate : IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         IUpdateClient? client;
         string feed;
-        string? token;
         int source;
         lock (_sync)
         {
-            // One snapshot: a change while the check runs must not mix the old client with the new token.
+            // One snapshot: a change while the check runs must not mix the old client with the new feed.
             client = _client;
             feed = _feed;
-            token = _token;
             source = _source;
         }
 
@@ -223,9 +210,7 @@ public sealed class AppUpdate : IDisposable
         {
             if (client == null)
             {
-                Report(source, string.IsNullOrEmpty(token)
-                    ? GitHubFeed.Describe(FeedAccess.NoToken)
-                    : "Канал обновлений не настроен.", userInitiated);
+                Report(source, "Канал обновлений не настроен.", userInitiated);
                 return;
             }
 
@@ -255,7 +240,7 @@ public sealed class AppUpdate : IDisposable
             // HttpClient reports its timeout as TaskCanceledException. Only the app stopping ends the checks.
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                _log.Error("update check: " + UpdateFeed.Redact(ex.Message, token));
+                _log.Error("update check: " + ex.Message);
                 Report(source, "Не удалось проверить обновления.", userInitiated);
             }
 
@@ -272,7 +257,7 @@ public sealed class AppUpdate : IDisposable
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Anything else (IsInstalled, a subscriber) must not end the background loop silently.
-            _log.Error("update check: " + UpdateFeed.Redact(ex.ToString(), token));
+            _log.Error("update check: " + ex);
         }
         finally
         {
@@ -281,7 +266,7 @@ public sealed class AppUpdate : IDisposable
     }
 
     /// <summary>
-    /// Offers what a restart would install. The package stays on offer when the feed or token changed,
+    /// Offers what a restart would install. The package stays on offer when the feed changed,
     /// and goes when a later download removed it, even a failed one.
     /// </summary>
     /// <returns>True when the offer changed and was announced.</returns>
@@ -313,7 +298,7 @@ public sealed class AppUpdate : IDisposable
         return true;
     }
 
-    /// <summary>Raises <see cref="Note"/> unless the feed or token changed while the check ran: its result was about those.</summary>
+    /// <summary>Raises <see cref="Note"/> unless the feed changed while the check ran: its result was about the previous one.</summary>
     private void Report(int source, string message, bool userInitiated, bool upToDate = false)
     {
         lock (_sync)
@@ -327,31 +312,21 @@ public sealed class AppUpdate : IDisposable
 
     private void ReplaceClient()
     {
-        NeedsToken = UpdateFeed.IsGitHubRepository(_feed) && string.IsNullOrEmpty(_token);
-        if (NeedsToken)
-        {
-            _client = null;
-            if (Interlocked.Exchange(ref _noTokenLogged, 1) == 0)
-                _log.Info("updates skipped: no token");
-            return;
-        }
-
-        _noTokenLogged = 0;
         try
         {
-            _client = _createClient(_feed, _token);
+            _client = _createClient(_feed);
         }
         catch (Exception ex)
         {
             _client = null;
-            _log.Error("update source: " + UpdateFeed.Redact(ex.Message, _token));
+            _log.Error("update source: " + ex.Message);
         }
     }
 
-    private static UpdateManager CreateManager(string feed, string? token)
+    private static UpdateManager CreateManager(string feed)
     {
         if (UpdateFeed.IsGitHubRepository(feed))
-            return new UpdateManager(new GithubSource(feed, token, false));
+            return new UpdateManager(new GithubSource(feed, null, false));
         return new UpdateManager(feed);
     }
 }

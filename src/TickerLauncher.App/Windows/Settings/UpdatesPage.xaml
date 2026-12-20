@@ -98,31 +98,6 @@
         </ui:CardControl.Header>
       </ui:CardControl>
 
-      <!-- The token: saved only by its button, never shown, never logged. The access check opens under the buttons. -->
-      <ui:CardControl Style="{StaticResource Row}">
-        <ui:CardControl.Header>
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <ui:SymbolIcon Symbol="Key24" Style="{StaticResource TopIcon}"/>
-            <StackPanel Grid.Column="1">
-              <TextBlock Text="Токен GitHub" Style="{StaticResource RowTitle}"/>
-              <TextBlock x:Name="TokenHint" Style="{StaticResource RowHint}"/>
-              <PasswordBox x:Name="TokenBox" Margin="0,10,0,0" AutomationProperties.Name="Токен GitHub"/>
-              <TextBlock x:Name="TokenError" Style="{StaticResource RowError}"/>
-              <WrapPanel Margin="0,12,0,-8">
-                <ui:Button Style="{StaticResource ActionButton}" Content="Сохранить токен" Click="OnSaveToken"/>
-                <ui:Button x:Name="ProbeButton" Style="{StaticResource ActionButton}" Content="Проверить доступ" Click="OnProbeFeed"/>
-                <ui:Button x:Name="DeleteTokenButton" Style="{StaticResource ActionButton}" Content="Удалить токен" Click="OnDeleteToken"/>
-              </WrapPanel>
-              <ui:InfoBar x:Name="ProbeResult" Margin="0,12,0,0" IsOpen="False" IsClosable="True"/>
-            </StackPanel>
-          </Grid>
-        </ui:CardControl.Header>
-      </ui:CardControl>
-
       <!-- The field lines up with the header text, past the icon column, as in «Подключение». -->
       <ui:CardExpander Margin="0,0,0,4" Padding="16,12" ContentPadding="50,12,16,16">
         <ui:CardExpander.Icon>
@@ -135,7 +110,7 @@
           </StackPanel>
         </ui:CardExpander.Header>
         <StackPanel>
-          <TextBlock Text="Пусто — приватный репозиторий rkhakov/ticker-launcher. Сборки наружу не публикуются." Style="{StaticResource RowHint}" Margin="0"/>
+          <TextBlock Text="Пусто — релизы репозитория rkhakov/ticker-launcher на GitHub." Style="{StaticResource RowHint}" Margin="0"/>
           <ui:TextBox x:Name="ChannelBox"
                       Style="{StaticResource Field}"
                       Margin="0,10,0,0"
