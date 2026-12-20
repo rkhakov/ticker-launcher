@@ -10,4 +10,3 @@ Sample applications are not included.
 
 The library is free software under the GNU General Public License v3
 (Copyright (C) 2013-2026 Interactive Brokers LLC). See LICENSE.
-Keep this repository private.

@@ -22,6 +22,11 @@
     <Resource Include="..\..\assets\app.ico" Link="assets\app.ico" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The GPL and the package licenses require their texts to ship with the app. -->
+    <None Include="..\..\LICENSE" Link="LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>

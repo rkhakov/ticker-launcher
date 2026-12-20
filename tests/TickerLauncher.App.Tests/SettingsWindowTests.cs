@@ -9,7 +9,6 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using TickerLauncher.App.Native;
 using TickerLauncher.App.Theme;
-using TickerLauncher.App.Updates;
 using TickerLauncher.App.Windows;
 using TickerLauncher.App.Windows.Settings;
 using TickerLauncher.Core.History;
@@ -17,7 +16,6 @@ using TickerLauncher.Core.Hotkey;
 using TickerLauncher.Core.Logging;
 using TickerLauncher.Core.Settings;
 using TickerLauncher.Core.Text;
-using TickerLauncher.Core.Updates;
 using TickerLauncher.Ib;
 using Wpf.Ui.Controls;
 using Xunit;
@@ -26,7 +24,6 @@ using ComboBox = System.Windows.Controls.ComboBox;
 using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
 using Key = System.Windows.Input.Key;
 using ModifierKeys = System.Windows.Input.ModifierKeys;
-using PasswordBox = System.Windows.Controls.PasswordBox;
 using RadioButton = System.Windows.Controls.RadioButton;
 using TextBlock = System.Windows.Controls.TextBlock;
 
@@ -35,10 +32,6 @@ namespace TickerLauncher.App.Tests;
 [Collection("Wpf")]
 public class SettingsWindowTests
 {
-    // Looks like a GitHub key to UpdateFeed.NormalizeToken; it is never sent anywhere.
-    private static readonly string TestToken = "ghp_" + new string('x', 36);
-    private const string NoTokenHint = "Без токена обновления не проверяются. Токен хранится зашифрованным для текущего пользователя Windows и в журнал не пишется.";
-    private const string SavedTokenHint = "Токен сохранён. Поле его не показывает. Новый ключ заменит сохранённый после «Сохранить токен».";
     private const string ChannelError = "Канал обновлений — адрес https:// без логина и пароля в ссылке.";
 
     [Fact]
@@ -749,77 +742,6 @@ public class SettingsWindowTests
     });
 
     [Fact]
-    public void Saving_a_token_that_is_not_a_github_key_shows_the_error_and_stores_nothing() => OnWpf(dir =>
-    {
-        var host = NewHost(dir);
-        var window = new SettingsWindow(host);
-        try
-        {
-            window.Show();
-            window.ShowPage(SettingsPage.Updates);
-            var section = (DependencyObject)WaitForSection(window, SettingsPage.Updates);
-            var box = TokenBox(section);
-
-            box.Password = "short";
-            Click(Button(section, "Сохранить токен"));
-
-            Assert.True(StaStartupTests.FindTextOrNull(section, "Токен не похож на ключ GitHub.")?.IsVisible, "the token error is not shown");
-            Assert.Equal("", host.Settings.UpdateTokenProtected);
-            Assert.False(File.Exists(Path.Combine(dir, "settings.json")), "a wrong token was saved");
-
-            box.Password = TestToken;
-            Click(Button(section, "Сохранить токен"));
-
-            Assert.NotEqual("", host.Settings.UpdateTokenProtected);
-            Assert.False(StaStartupTests.FindTextOrNull(section, "Токен не похож на ключ GitHub.")?.IsVisible ?? false, "the token error stayed");
-        }
-        finally
-        {
-            window.Close();
-        }
-    });
-
-    [Fact]
-    public void Saving_a_token_stores_it_protected_and_deleting_clears_it() => OnWpf(dir =>
-    {
-        var host = NewHost(dir);
-        var window = new SettingsWindow(host);
-        try
-        {
-            window.Show();
-            window.ShowPage(SettingsPage.Updates);
-            var section = (DependencyObject)WaitForSection(window, SettingsPage.Updates);
-            var box = TokenBox(section);
-            Assert.True(StaStartupTests.FindTextOrNull(section, NoTokenHint)?.IsVisible, "no hint for a missing token");
-
-            box.Password = TestToken;
-            // Focus leaving the field saves nothing: the token has its own button.
-            MoveFocus(box, Button(section, "Сохранить токен"));
-            Assert.Equal("", host.Settings.UpdateTokenProtected);
-            Click(Button(section, "Сохранить токен"));
-
-            Assert.NotEqual("", host.Settings.UpdateTokenProtected);
-            Assert.Equal(TestToken, TokenVault.Unprotect(host.Settings.UpdateTokenProtected));
-            Assert.Equal(host.Settings.UpdateTokenProtected, Saved(dir).UpdateTokenProtected);
-            Assert.DoesNotContain(TestToken, File.ReadAllText(Path.Combine(dir, "settings.json")));
-            Assert.Equal("", box.Password);
-            Assert.True(StaStartupTests.FindTextOrNull(section, SavedTokenHint)?.IsVisible, "no hint for a saved token");
-
-            Click(Button(section, "Удалить токен"));
-
-            Assert.Equal("", host.Settings.UpdateTokenProtected);
-            Assert.Equal("", Saved(dir).UpdateTokenProtected);
-            Assert.True(StaStartupTests.FindTextOrNull(section, NoTokenHint)?.IsVisible, "the hint still says a token is saved");
-            var log = Path.Combine(dir, "log.txt");
-            Assert.False(File.Exists(log) && File.ReadAllText(log).Contains(TestToken, StringComparison.Ordinal), "the token reached the log");
-        }
-        finally
-        {
-            window.Close();
-        }
-    });
-
-    [Fact]
     public void Update_channel_applies_on_enter_focus_loss_or_close_and_rejects_http() => OnWpf(dir =>
     {
         var host = NewHost(dir);
@@ -926,8 +848,7 @@ public class SettingsWindowTests
             var section = (DependencyObject)WaitForSection(window, SettingsPage.Updates);
             var restart = Button(section, "Перезапустить");
             Assert.True(StaStartupTests.FindTextOrNull(section, "Версия " + AppVersion.Display)?.IsVisible, "no version");
-            // A new host has no token, so it starts with the no-token state.
-            Assert.Equal(GitHubFeed.Describe(FeedAccess.NoToken), host.UpdateState);
+            Assert.Equal("Обновления ещё не проверялись", host.UpdateState);
             Assert.True(StaStartupTests.FindTextOrNull(section, host.UpdateState)?.IsVisible, "no update state");
             Assert.False(restart.IsVisible);
 
@@ -1074,7 +995,7 @@ public class SettingsWindowTests
         }
     });
 
-    internal static AppHost NewHost(string dir, GlobalHotkey? hotkey = null, TwConnection? connection = null, Action<bool>? applyAutostart = null, TickerHistory? history = null, Func<string, CancellationToken, Task<LaunchResult>>? launch = null, Func<string, string>? protectToken = null) =>
+    internal static AppHost NewHost(string dir, GlobalHotkey? hotkey = null, TwConnection? connection = null, Action<bool>? applyAutostart = null, TickerHistory? history = null, Func<string, CancellationToken, Task<LaunchResult>>? launch = null) =>
         new(new AppSettings(),
             new JsonSettingsStore(Path.Combine(dir, "settings.json")),
             history ?? new TickerHistory(10),
@@ -1084,8 +1005,7 @@ public class SettingsWindowTests
         {
             // Never touch the real Run key of the person running the tests.
             ApplyAutostart = applyAutostart ?? (_ => { }),
-            LaunchOverride = launch,
-            ProtectToken = protectToken ?? TokenVault.Protect
+            LaunchOverride = launch
         };
 
     /// <summary>Shows the section, then waits until the navigation frame displays it with its entrance animation finished.</summary>
@@ -1196,10 +1116,6 @@ public class SettingsWindowTests
     private static Wpf.Ui.Controls.TextBox Field(DependencyObject section, string name) =>
         Find<Wpf.Ui.Controls.TextBox>(section, box => AutomationProperties.GetName(box) == name)
         ?? throw new InvalidOperationException("no «" + name + "» field");
-
-    private static PasswordBox TokenBox(DependencyObject section) =>
-        Find<PasswordBox>(section, box => AutomationProperties.GetName(box) == "Токен GitHub")
-        ?? throw new InvalidOperationException("no «Токен GitHub» field");
 
     private static System.Windows.Controls.Button Button(DependencyObject section, string content) =>
         Find<System.Windows.Controls.Button>(section, button => button.Content as string == content)

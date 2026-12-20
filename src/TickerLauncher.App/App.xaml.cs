@@ -131,8 +131,6 @@ public partial class App : System.Windows.Application
         var firstRun = !File.Exists(settingsPath);
         var store = new JsonSettingsStore(settingsPath);
         var settings = store.Load();
-        if (TokenVault.AbsorbLegacy(settings, failed: ex => _log.Error("token protect: " + ex.Message)))
-            store.Save(settings);
         _log.Info($"settings loaded group={settings.DisplayGroup} port={settings.Port} clientId={settings.ClientId} firstRun={firstRun}");
 
         var history = new TickerHistory(settings.HistorySize, Path.Combine(JsonSettingsStore.DefaultDirectory(), "history.json"));
@@ -264,8 +262,8 @@ public partial class App : System.Windows.Application
         if (!_smoke)
         {
             _updates = new AppUpdate(_log);
-            _updates.Configure(settings, TokenVault.Unprotect(settings.UpdateTokenProtected));
-            _host.ShowUpdatesNotChecked(_updates.NeedsToken);
+            _updates.Configure(settings);
+            _host.ShowUpdatesNotChecked();
             _updates.Ready += version => Dispatcher.BeginInvoke(() => OnUpdateReady(version));
             _updates.PendingCleared += () => Dispatcher.BeginInvoke(OnUpdateCleared);
             _updates.Note += note => Dispatcher.BeginInvoke(() => OnUpdateNote(note));
@@ -467,7 +465,7 @@ public partial class App : System.Windows.Application
 
     private void OnUpdateNote(UpdateNote note)
     {
-        // The feed or token changed after the check: its result is about the previous ones.
+        // The feed changed after the check: its result is about the previous one.
         if (_updates == null || note.Source != _updates.Source)
             return;
         // A restart still installs the downloaded package, whatever the feed has now.
@@ -480,14 +478,13 @@ public partial class App : System.Windows.Application
     {
         if (_updates == null)
             return;
-        // What the last check reported was about the previous feed or token. A downloaded
-        // update stays on offer: it installs on the next start whatever they are now.
-        if (!_updates.Configure(saved, TokenVault.Unprotect(saved.UpdateTokenProtected)))
+        // What the last check reported was about the previous feed. A downloaded
+        // update stays on offer: it installs on the next start whatever the feed is now.
+        if (!_updates.Configure(saved))
             return;
-        _host?.ShowUpdatesNotChecked(_updates.NeedsToken);
-        // Check the new feed or token now, not in up to four hours.
-        if (!_updates.NeedsToken)
-            _ = _updates.CheckInBackgroundAsync();
+        _host?.ShowUpdatesNotChecked();
+        // Check the new feed now, not in up to four hours.
+        _ = _updates.CheckInBackgroundAsync();
     }
 
     private void OnBalloonClicked()

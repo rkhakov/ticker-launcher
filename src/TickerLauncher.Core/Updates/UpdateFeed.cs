@@ -1,8 +1,8 @@
 namespace TickerLauncher.Core.Updates;
 
 /// <summary>
-/// Where the installed app looks for Velopack releases. The default is this
-/// private repository. A token is never part of the feed URL and is not logged.
+/// Where the installed app looks for Velopack releases. The default is the
+/// project's GitHub repository. It is public, so the checks need no login.
 /// </summary>
 public static class UpdateFeed
 {
@@ -97,44 +97,7 @@ public static class UpdateFeed
         return parts.Length >= 2;
     }
 
-    public static string? NormalizeToken(string? token)
-    {
-        if (string.IsNullOrWhiteSpace(token))
-            return null;
-        var trimmed = token.Trim();
-        if (trimmed.Length is < 8 or > 400 || trimmed.Any(char.IsWhiteSpace))
-            return null;
-        return trimmed;
-    }
-
-    public static string NormalizeProtected(string? stored)
-    {
-        if (string.IsNullOrWhiteSpace(stored))
-            return "";
-        var trimmed = stored.Trim();
-        if (trimmed.Length is < 16 or > 8000)
-            return "";
-        try
-        {
-            _ = Convert.FromBase64String(trimmed);
-            return trimmed;
-        }
-        catch (FormatException)
-        {
-            return "";
-        }
-    }
-
     public static string RestartPrompt(string version) => $"Доступна версия {version} — перезапустить?";
 
     public static bool ShouldNotify(bool popupOpen) => !popupOpen;
-
-    public static string Redact(string? text, string? secret)
-    {
-        if (string.IsNullOrEmpty(text))
-            return "";
-        if (string.IsNullOrEmpty(secret))
-            return text;
-        return text.Replace(secret, "***", StringComparison.Ordinal);
-    }
 }

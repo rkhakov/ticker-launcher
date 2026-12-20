@@ -1,7 +1,6 @@
 using System.IO;
 using TickerLauncher.App.Native;
 using TickerLauncher.App.Updates;
-using TickerLauncher.Core.Updates;
 using TickerLauncher.App.Theme;
 using TickerLauncher.Core.History;
 using TickerLauncher.Core.Hotkey;
@@ -16,7 +15,7 @@ public sealed class AppHost
     internal const string NotChecked = "Обновления ещё не проверялись";
 
     private readonly GlobalHotkey _hotkey;
-    private string _updateNote;
+    private string _updateNote = NotChecked;
     private bool _noteIsUpToDate;
     private int _updateChecks;
 
@@ -28,8 +27,6 @@ public sealed class AppHost
         Log = log;
         Connection = connection;
         _hotkey = hotkey;
-        // App replaces this once the update checker is set up; until then judge by the saved token.
-        _updateNote = string.IsNullOrEmpty(settings.UpdateTokenProtected) ? GitHubFeed.Describe(FeedAccess.NoToken) : NotChecked;
         UpdateState = _updateNote;
     }
 
@@ -51,8 +48,8 @@ public sealed class AppHost
 
     /// <summary>
     /// The update line of the «Обновления» section: «Проверяю обновления…» during a check
-    /// the user asked for, «Скачана версия X — перезапустить», what the last check reported,
-    /// «Обновления ещё не проверялись» or the no-token hint. App keeps it current, on the UI thread.
+    /// the user asked for, «Скачана версия X — перезапустить», what the last check reported
+    /// or «Обновления ещё не проверялись». App keeps it current, on the UI thread.
     /// </summary>
     public string UpdateState { get; private set; }
 
@@ -72,9 +69,6 @@ public sealed class AppHost
 
     /// <summary>Writes the Windows autostart entry. Tests replace it so they never touch the real Run key.</summary>
     internal Action<bool> ApplyAutostart { get; init; } = Autostart.Apply;
-
-    /// <summary>Encrypts the update token. Tests replace it to make it fail.</summary>
-    internal Func<string, string> ProtectToken { get; init; } = TokenVault.Protect;
 
     /// <summary>Sends a launch instead of TWS. Tests set it to finish a launch when they choose.</summary>
     internal Func<string, CancellationToken, Task<LaunchResult>>? LaunchOverride { get; init; }
@@ -127,9 +121,8 @@ public sealed class AppHost
         RefreshUpdateState();
     }
 
-    /// <summary>No check has run for the current feed and token yet.</summary>
-    internal void ShowUpdatesNotChecked(bool needsToken) =>
-        ShowUpdateNote(needsToken ? GitHubFeed.Describe(FeedAccess.NoToken) : NotChecked);
+    /// <summary>No check has run for the current feed yet.</summary>
+    internal void ShowUpdatesNotChecked() => ShowUpdateNote(NotChecked);
 
     private void RefreshUpdateState()
     {
@@ -165,11 +158,11 @@ public sealed class AppHost
     }
 
     /// <summary>Applies one change to a copy of the current settings, then saves and applies it like <see cref="Apply"/>.</summary>
-    public SettingsApplyResult Update(Action<AppSettings> change, string? tokenChange = null)
+    public SettingsApplyResult Update(Action<AppSettings> change)
     {
         var copy = Settings.Clone();
         change(copy);
-        return Apply(copy, tokenChange);
+        return Apply(copy);
     }
 
     /// <summary>
@@ -194,24 +187,8 @@ public sealed class AppHost
     /// whose value changed runs (App applied the startup values itself); a step that fails
     /// (autostart, hotkey) becomes a warning.
     /// </summary>
-    public SettingsApplyResult Apply(AppSettings settings, string? tokenChange = null)
+    public SettingsApplyResult Apply(AppSettings settings)
     {
-        if (tokenChange != null)
-        {
-            var fresh = UpdateFeed.NormalizeToken(tokenChange);
-            try
-            {
-                settings.UpdateTokenProtected = fresh == null ? "" : ProtectToken(fresh);
-            }
-            catch (System.Security.Cryptography.CryptographicException ex)
-            {
-                // DPAPI fails when the Windows profile is not loaded or its keys are damaged.
-                Log.Error("token protect: " + ex.Message);
-                return new SettingsApplyResult(false, "Не удалось зашифровать токен: " + ex.Message);
-            }
-        }
-
-        settings.UpdateToken = null;
         var normalized = SettingsValidator.Normalize(settings);
         try
         {

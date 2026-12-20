@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Http;
-using System.Text;
 using TickerLauncher.Core.Contracts;
 using TickerLauncher.Core.Theme;
 using TickerLauncher.Core.Updates;
@@ -516,7 +513,29 @@ public class CoreLogicTests
     }
 
     [Fact]
-    public async Task Update_feed_uses_the_private_repo_and_requires_a_token()
+    public void Settings_of_an_older_version_load_and_the_next_save_drops_its_update_token()
+    {
+        var directory = Directory.CreateTempSubdirectory("tl-settings-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            File.WriteAllText(path, """{ "port": 7496, "updateTokenProtected": "AQAAANCMnd8BFdERjHoAwE", "updateToken": "ghp_old_token_1" }""");
+            var store = new JsonSettingsStore(path);
+
+            var settings = store.Load();
+            store.Save(settings);
+
+            Assert.Equal(7496, settings.Port);
+            Assert.DoesNotContain("token", File.ReadAllText(path), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Update_feed_defaults_to_the_github_repository()
     {
         Assert.Equal("https://github.com/rkhakov/ticker-launcher", UpdateFeed.DefaultRepoUrl);
         Assert.Equal(UpdateFeed.DefaultRepoUrl, UpdateFeed.Resolve(null, null));
@@ -528,57 +547,9 @@ public class CoreLogicTests
         Assert.Equal(labFeed, UpdateFeed.Resolve("https://github.com/rkhakov/ticker-launcher", labFeed));
         Assert.Equal("Доступна версия 1.0.1 — перезапустить?", UpdateFeed.RestartPrompt("1.0.1"));
         Assert.False(UpdateFeed.ShouldNotify(popupOpen: true));
-        Assert.Equal("token ***", UpdateFeed.Redact("token ghp_secret", "ghp_secret"));
-        Assert.DoesNotContain("ghp_secret", UpdateFeed.DefaultRepoUrl);
-        Assert.Equal(FeedAccess.NoToken, await GitHubFeed.ProbeAsync(UpdateFeed.DefaultRepoUrl, null, new RejectingHandler()));
-        Assert.Equal(FeedAccess.BadToken, GitHubFeed.Classify(401, 0));
-        Assert.Equal(FeedAccess.NoAccess, GitHubFeed.Classify(403, 0));
-        Assert.Equal(FeedAccess.NoAccess, GitHubFeed.Classify(404, 0));
-        Assert.Equal(FeedAccess.NoReleases, GitHubFeed.Classify(200, 0));
-        Assert.Equal(FeedAccess.Ready, GitHubFeed.Classify(200, 2));
-        Assert.DoesNotContain("github_pat_secret", GitHubFeed.Describe(FeedAccess.BadToken));
-
-        var handler = new AuthHandler("github_pat_secretvalue");
-        var access = await GitHubFeed.ProbeAsync(UpdateFeed.DefaultRepoUrl, "github_pat_secretvalue", handler);
-        Assert.Equal(FeedAccess.NoReleases, access);
-        Assert.Equal("Bearer github_pat_secretvalue", handler.Authorization);
-        Assert.Contains("application/vnd.github+json", handler.Accept);
-
-        var denied = await GitHubFeed.ProbeAsync(UpdateFeed.DefaultRepoUrl, "github_pat_wrongvalue", handler);
-        Assert.Equal(FeedAccess.BadToken, denied);
         Assert.Equal(2, TickerParser.PeekGroup("2 a", 1));
         Assert.Equal(4, TickerParser.PeekGroup("4:", 1));
         Assert.Equal(1, TickerParser.PeekGroup("AAPL", 1));
-    }
-
-    private sealed class AuthHandler : HttpMessageHandler
-    {
-        private readonly string _token;
-
-        public AuthHandler(string token) => _token = token;
-
-        public string? Authorization { get; private set; }
-
-        public string? Accept { get; private set; }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Authorization = request.Headers.Authorization?.ToString();
-            Accept = request.Headers.Accept.ToString();
-            var status = request.Headers.Authorization?.Parameter == _token
-                ? HttpStatusCode.OK
-                : HttpStatusCode.Unauthorized;
-            var response = new HttpResponseMessage(status);
-            if (status == HttpStatusCode.OK)
-                response.Content = new StringContent("[]", Encoding.UTF8, "application/json");
-            return Task.FromResult(response);
-        }
-    }
-
-    private sealed class RejectingHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("request without a token must not be sent");
     }
 
     [Theory]
